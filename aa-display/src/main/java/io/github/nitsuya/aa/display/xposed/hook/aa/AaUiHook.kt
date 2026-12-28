@@ -869,7 +869,10 @@ object AaUiHook: AaHook() {
 
     private fun hookAutoStart(config: SharedPreferences) {
         // Sadece ana gearhead sürecinde çalış (her alt süreçte tekrar tetikleniyordu)
-        if (android.app.ActivityThread.currentProcessName() != "com.google.android.projection.gearhead") {
+        val procName = try {
+            java.io.File("/proc/self/cmdline").readText().trim('\u0000', ' ', '\n')
+        } catch (t: Throwable) { "" }
+        if (procName != "com.google.android.projection.gearhead") {
             return
         }
         if (!AADisplayConfig.AutoOpen.get(config)) {

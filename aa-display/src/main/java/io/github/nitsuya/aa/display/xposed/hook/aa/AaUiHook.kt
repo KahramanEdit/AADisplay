@@ -110,6 +110,10 @@ object AaUiHook: AaHook() {
     @Volatile private var bottomBarMode = false
     private var mainRailRoot: java.lang.ref.WeakReference<View>? = null
     private var projectionCtxClass: String? = null
+    @Volatile private var panelVisible = false
+    private var railSpacerRef: java.lang.ref.WeakReference<View>? = null
+    private var railViewRef: java.lang.ref.WeakReference<View>? = null
+    private var origRailWidthPx = 0
     @Volatile private var carUiEntry: Any? = null
 
     // 16.1 旧竖排栏 inflate gh_coolwalk_vertical_facet_bar；16.7 cielo 竖排栏运行时
@@ -729,7 +733,7 @@ object AaUiHook: AaHook() {
             val pcName = projectionCtxClass
             if (pcName != null) {
                 try {
-                    val cls = Class.forName(pcName)
+                    val cls = com.github.kyuubiran.ezxhelper.utils.loadClass(pcName)
                     val inst = cls.getMethod("a").invoke(null)
                     val m = cls.getMethod("i", Intent::class.java)
                     m.invoke(inst, Intent().apply {
@@ -854,31 +858,17 @@ object AaUiHook: AaHook() {
                         log(tagName, "autoHide: bar width=0, skip")
                         return@post
                     }
-                    val sliverPx = 3
-                    bar.translationX = (-w + sliverPx).toFloat()
-                    bar.alpha = 1f
+                    bar.translationX = (-w).toFloat()
+                    bar.alpha = 0f
 
-                    // AA ray slot'u (rail_spacer = coolwalk_vertical_rail_width) içeriği sağa
-                    // itiyor -> siyah şerit. Gizliyken spacer 0 + rail 0 => içerik tam ekran.
-                    // Gösterirken rail'i panel genişliğine açıyoruz; spacer 0 kalır (içerik zıplamaz).
-                    // Ana AA layout'undaki rail_spacer (Space) -> 0: içerik soldan tam ekran.
-                    // Facet bar ayrı pencerede olduğu için dokunulmaz (panel kaybolmaz).
-                    try {
-                        val mainRoot = mainRailRoot?.get() as? ViewGroup
-                        val spacerId = mainRoot?.resources?.getIdentifier("rail_spacer", "id", mainRoot.context.packageName) ?: 0
-                        val spacer = if (spacerId != 0) mainRoot?.findViewById<View>(spacerId) else null
-                        if (spacer != null) {
-                            spacer.layoutParams.width = 0
-                            spacer.requestLayout()
-                            log(tagName, "autoHide: main rail_spacer zeroed")
-                        } else {
-                            log(tagName, "autoHide: main rail_spacer not found")
-                        }
-                    } catch (t: Throwable) { log(tagName, "autoHide: spacer zero error", t) }
+                    panelVisible = false
+                    applyRailWidth("autoHideInit")
 
                     var hideRunnable: Runnable? = null
                     fun hide() {
-                        bar.animate().translationX((-w + sliverPx).toFloat()).setDuration(200).start()
+                        panelVisible = false
+                        applyRailWidth("hide")
+                        bar.animate().translationX((-w).toFloat()).alpha(0f).setDuration(200).start()
                     }
                     fun scheduleHide() {
                         hideRunnable?.let { bar.removeCallbacks(it) }
@@ -887,7 +877,9 @@ object AaUiHook: AaHook() {
                         bar.postDelayed(r, hideDelayMs)
                     }
                     fun show() {
-                        bar.animate().translationX(0f).setDuration(200).start()
+                        panelVisible = true
+                        applyRailWidth("show")
+                        bar.animate().translationX(0f).alpha(1f).setDuration(200).start()
                         scheduleHide()
                     }
 
@@ -920,6 +912,39 @@ object AaUiHook: AaHook() {
                         }
                     }
                     root.addView(strip, lp)
+
+                    // Ana AA layout'una da geniş (24dp) görünmez çekme şeridi: facet bar
+                    // penceresi 3 px olduğunda dokunmak imkânsız kalıyordu.
+                    try {
+                        val mainRoot = mainRailRoot?.get() as? ViewGroup
+                        if (mainRoot != null) {
+                            val s2 = View(ctx)
+                            s2.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            val sw = (24 * density).toInt()
+                            val lp2 = if (mainRoot is androidx.constraintlayout.widget.ConstraintLayout) {
+                                androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(sw, android.view.ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                                    startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                                    topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                                    bottomToBottom = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                                }
+                            } else {
+                                android.view.ViewGroup.LayoutParams(sw, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                            }
+                            s2.setOnTouchListener { _, ev ->
+                                when (ev.actionMasked) {
+                                    android.view.MotionEvent.ACTION_DOWN -> { s2.tag = ev.rawX; true }
+                                    android.view.MotionEvent.ACTION_MOVE -> {
+                                        val sx = (s2.tag as? Float) ?: return@setOnTouchListener true
+                                        if (ev.rawX - sx > sw / 3f) { show(); true } else true
+                                    }
+                                    else -> true
+                                }
+                            }
+                            mainRoot.addView(s2, lp2)
+                            log(tagName, "autoHide: main swipe strip added (${sw}px)")
+                        }
+                    } catch (t: Throwable) { log(tagName, "autoHide: main strip error", t) }
+
                     log(tagName, "autoHide: installed (w=$w edge=${edgePx}px)")
                 } catch (t: Throwable) {
                     log(tagName, "autoHide: install error", t)
@@ -938,35 +963,40 @@ object AaUiHook: AaHook() {
             val pkg = root.context.packageName
             val spId = root.resources.getIdentifier("rail_spacer", "id", pkg)
             val railId = root.resources.getIdentifier("rail", "id", pkg)
+            val dimId = root.resources.getIdentifier("coolwalk_vertical_rail_width", "dimen", pkg)
             val sp: View? = if (spId != 0) root.findViewById(spId) else null
             val railV: View? = if (railId != 0) root.findViewById(railId) else null
-            if (logIt) log(tagName, "railZeroer: spacer=$sp rail=$railV")
-
-            // 0 genişlik AA'yı çökertiyor ("Virtual display width must be positive") ->
-            // 3 px'lik ince şerit bırakıyoruz (kullanıcı buradan çekip paneli açıyor).
-            val SLIVER = 3
-            fun zeroIfNeeded(tag: String) {
-                try {
-                    if (sp != null && sp.layoutParams.width != SLIVER) {
-                        sp.layoutParams.width = SLIVER; sp.requestLayout()
-                        if (logIt) log(tagName, "railSlim: spacer -> $SLIVER ($tag)")
-                    }
-                    if (railV != null && railV.layoutParams.width != SLIVER) {
-                        railV.layoutParams.width = SLIVER; railV.requestLayout()
-                        if (logIt) log(tagName, "railSlim: rail -> $SLIVER ($tag)")
-                    }
-                } catch (t: Throwable) { log(tagName, "railSlim err", t) }
+            if (origRailWidthPx == 0 && dimId != 0) {
+                origRailWidthPx = try { root.resources.getDimensionPixelSize(dimId) } catch (t: Throwable) { 0 }
             }
+            if (sp != null) railSpacerRef = java.lang.ref.WeakReference(sp)
+            if (railV != null) railViewRef = java.lang.ref.WeakReference(railV)
+            if (logIt) log(tagName, "railZeroer: spacer=$sp rail=$railV origRailW=$origRailWidthPx")
 
-            zeroIfNeeded("post")
-            if (logIt) root.viewTreeObserver.addOnGlobalLayoutListener {
-                if ((sp != null && sp.width > 3) || (railV != null && railV.width > 3)) {
-                    zeroIfNeeded("layout")
-                }
-            }
+            applyRailWidth("install")
+            if (logIt) root.viewTreeObserver.addOnGlobalLayoutListener { applyRailWidth("layout") }
         } catch (t: Throwable) {
             log(tagName, "installRailZeroer error", t)
         }
+    }
+
+    // Panel gizli: ray 3 px (siyah ince şerit, çekme alanı) -> içerik tam ekran, AA çökmez.
+    // Panel açık : ray eski genişliğinde -> panel normal görünür.
+    private fun applyRailWidth(tag: String) {
+        try {
+            val sp = railSpacerRef?.get()
+            val rv = railViewRef?.get()
+            val target = if (panelVisible) (if (origRailWidthPx > 0) origRailWidthPx else 114) else 3
+            if (sp != null && sp.layoutParams.width != target) {
+                sp.layoutParams.width = target; sp.requestLayout()
+                log(tagName, "railWidth -> $target ($tag)")
+            }
+            val railTarget = if (panelVisible) 0 else 3
+            if (rv != null && rv.layoutParams.width != railTarget) {
+                rv.layoutParams.width = railTarget; rv.requestLayout()
+                log(tagName, "railViewWidth -> $railTarget ($tag)")
+            }
+        } catch (t: Throwable) { log(tagName, "applyRailWidth err", t) }
     }
 
     // AA'nın uygulama listesi tıklaması: CarUiEntry.startCarActivity(Intent).

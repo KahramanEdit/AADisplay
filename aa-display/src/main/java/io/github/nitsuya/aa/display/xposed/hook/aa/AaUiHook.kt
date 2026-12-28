@@ -7,6 +7,8 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import android.view.Display
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -195,6 +197,7 @@ object AaUiHook: AaHook() {
         hookLayout()
         hookFacetBar(config)
         hookRadius(config)
+        hookAutoStart(config)
     }
 
     private fun printBundle(extras: Bundle, index: Int): String{
@@ -700,6 +703,63 @@ object AaUiHook: AaHook() {
             n.contains("Android Auto", true) || n.contains("CarVirtual", true) || n.contains("Projection", true)
         }
         return (preferred ?: candidates.firstOrNull())?.displayId
+    }
+
+    // ---------------------------------------------------------------------
+    // Otomatik başlatma (AutoOpen) — facet bar enjekte olmadan da çalışsın.
+    // AA bağlanınca "CarVirtualDeviceActivityVD" display'i oluşur; DisplayManager
+    // listener ile bunu yakalayıp GhostActivity yolundan AADisplay'i açarız.
+    // (Önceki tek yol, facet bar inflate hook'una bağlıydı -> bazen hiç tetiklenmiyordu.)
+    // ---------------------------------------------------------------------
+    private var autoStartLastAt = 0L
+    private val autoStartedDisplays = java.util.Collections.synchronizedSet(java.util.HashSet<Int>())
+
+    private fun hookAutoStart(config: SharedPreferences) {
+        if (!AADisplayConfig.AutoOpen.get(config)) {
+            log(tagName, "AaUiHook: autoStart disabled (AutoOpen=false)")
+            return
+        }
+        try {
+            val ctx = InitFields.appContext
+            val dm = ctx.getSystemService(DisplayManager::class.java) ?: return
+
+            fun tryAutoStart(reason: String) {
+                val id = findProjectionDisplayId(dm)
+                if (id == null) {
+                    log(tagName, "AaUiHook: autoStart ($reason) no projection display yet")
+                    return
+                }
+                if (!autoStartedDisplays.add(id)) {
+                    log(tagName, "AaUiHook: autoStart ($reason) displayId=$id already handled")
+                    return
+                }
+                val now = System.currentTimeMillis()
+                if (now - autoStartLastAt < 3000) return
+                autoStartLastAt = now
+                log(tagName, "AaUiHook: autoStart ($reason) displayId=$id")
+                runMain {
+                    delay(1200)
+                    startAaDisplay()
+                }
+            }
+
+            // Zaten bağlıysa (hook geç yüklendiyse) hemen dene
+            tryAutoStart("existing")
+
+            dm.registerDisplayListener(object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) {
+                    log(tagName, "AaUiHook: display added id=$displayId name=" + dm.getDisplay(displayId)?.name)
+                    tryAutoStart("displayAdded:$displayId")
+                }
+                override fun onDisplayRemoved(displayId: Int) {
+                    autoStartedDisplays.remove(displayId)
+                }
+                override fun onDisplayChanged(displayId: Int) {}
+            }, Handler(Looper.getMainLooper()))
+            log(tagName, "AaUiHook: autoStart display listener registered")
+        } catch (t: Throwable) {
+            log(tagName, "AaUiHook: autoStart hook error", t)
+        }
     }
 
     private fun hookRadius(config: SharedPreferences) {

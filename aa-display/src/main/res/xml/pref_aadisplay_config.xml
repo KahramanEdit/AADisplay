@@ -72,6 +72,12 @@
 
         <rikka.material.preference.MaterialSwitchPreference
             app:defaultValue="true"
+            app:iconSpaceReserved="false"
+            app:key="AutoHidePanel"
+            app:summary="Hide the side control bar; swipe from the screen edge to reveal it for 10 seconds"
+            app:title="Auto-Hide Panel" />
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
             app:key="ForceRightAngle"
             app:title="Force Right Angle"
             app:summary="Square off the projected screen corners (disable rounded corners)"

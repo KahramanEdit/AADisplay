@@ -605,6 +605,9 @@ object AaUiHook: AaHook() {
             resultViewGroup.visibility = View.GONE
             aaFacetBar.addView(resultViewGroup)
             param.result = aaFacetBar
+            if (AADisplayConfig.AutoHidePanel.get(config) && !bottomBarMode) {
+                installAutoHidePanel(aaFacetBar, ctx)
+            }
             log(tagName, "AaUiHook: aa_facet_bar injected ok (mode=${if (bottomBarMode) "bottom" else "vertical"}, topIds=${movedTopIds.size})")
             } catch (e: Throwable) {
                 log(tagName, "AaUiHook: aa_facet_bar inject failed for id=${param.args[0]}, keep original", e)
@@ -703,6 +706,81 @@ object AaUiHook: AaHook() {
             n.contains("Android Auto", true) || n.contains("CarVirtual", true) || n.contains("Projection", true)
         }
         return (preferred ?: candidates.firstOrNull())?.displayId
+    }
+
+    // ---------------------------------------------------------------------
+    // Auto-hiding edge-swipe panel:
+    // Soldaki kontrol barı normalde ekran dışına kaydırılmış (görünmez); ekranın
+    // sol kenarından içeri çekince 10 sn görünür, sonra yine gizlenir.
+    // ---------------------------------------------------------------------
+    private fun installAutoHidePanel(bar: View, ctx: android.content.Context) {
+        try {
+            val density = ctx.resources.displayMetrics.density
+            val edgePx = (28 * density).toInt()
+            val hideDelayMs = 10_000L
+
+            bar.post {
+                try {
+                    val w = bar.width
+                    if (w <= 0) {
+                        log(tagName, "autoHide: bar width=0, skip")
+                        return@post
+                    }
+                    bar.translationX = -w.toFloat()
+                    bar.alpha = 0f
+
+                    var hideRunnable: Runnable? = null
+                    fun hide() {
+                        bar.animate().translationX(-w.toFloat()).alpha(0f).setDuration(200).start()
+                    }
+                    fun scheduleHide() {
+                        hideRunnable?.let { bar.removeCallbacks(it) }
+                        val r = Runnable { hide() }
+                        hideRunnable = r
+                        bar.postDelayed(r, hideDelayMs)
+                    }
+                    fun show() {
+                        bar.animate().translationX(0f).alpha(1f).setDuration(200).start()
+                        scheduleHide()
+                    }
+
+                    // Panel içine her dokunuşta süre sıfırla (tıklamayı engellemeden)
+                    fun resetOnTouch(v: View) {
+                        v.setOnTouchListener { _, _ -> scheduleHide(); false }
+                        if (v is ViewGroup) {
+                            for (i in 0 until v.childCount) resetOnTouch(v.getChildAt(i))
+                        }
+                    }
+                    resetOnTouch(bar)
+
+                    // Sol kenarda görünmez yakalayıcı şerit
+                    val root = bar.rootView as? ViewGroup ?: run {
+                        log(tagName, "autoHide: rootView is not ViewGroup, skip")
+                        return@post
+                    }
+                    val strip = View(ctx)
+                    strip.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    val lp = android.widget.FrameLayout.LayoutParams(edgePx, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                    lp.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                    strip.setOnTouchListener { _, ev ->
+                        when (ev.actionMasked) {
+                            android.view.MotionEvent.ACTION_DOWN -> { strip.tag = ev.rawX; true }
+                            android.view.MotionEvent.ACTION_MOVE -> {
+                                val startX = (strip.tag as? Float) ?: return@setOnTouchListener true
+                                if (ev.rawX - startX > edgePx / 2f) { show(); true } else true
+                            }
+                            else -> true
+                        }
+                    }
+                    root.addView(strip, lp)
+                    log(tagName, "autoHide: installed (w=$w edge=${edgePx}px)")
+                } catch (t: Throwable) {
+                    log(tagName, "autoHide: install error", t)
+                }
+            }
+        } catch (t: Throwable) {
+            log(tagName, "autoHide: setup error", t)
+        }
     }
 
     // ---------------------------------------------------------------------

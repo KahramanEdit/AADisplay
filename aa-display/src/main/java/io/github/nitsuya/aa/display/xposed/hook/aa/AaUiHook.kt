@@ -108,6 +108,7 @@ object AaUiHook: AaHook() {
     // "本轮布局那次"写入——横竖屏切换瞬间极端交错可能让 facet bar 方向错一帧，但下次
     // inflate 即自愈、全程在 try/catch 内不崩、车机横竖切换低频，故接受不另加锁/配对。
     @Volatile private var bottomBarMode = false
+    private var mainRailRoot: java.lang.ref.WeakReference<View>? = null
 
     // 16.1 旧竖排栏 inflate gh_coolwalk_vertical_facet_bar；16.7 cielo 竖排栏运行时
     // inflate 横版 gh_coolwalk_facet_bar(LHD)/gh_coolwalk_facet_bar_rhd(RHD)。三者任一
@@ -440,30 +441,12 @@ object AaUiHook: AaHook() {
             // Auto-Hide Panel: ana AA layout'unda rail_spacer (Space) + rail (View) şeridini
             // sıfırla -> içerik solda tam ekran (siyah şerit kalmaz). Panel ayrı pencerede
             // üstte acilir; gizliyken alpha 0.
-            if (AADisplayConfig.AutoHidePanel.get(config) &&
-                (inflateId == resLayoutLeftResourceId || inflateId == resLayoutRightResourceId ||
-                 inflateId == resLayoutLeftCieloResourceId || inflateId == resLayoutRightCieloResourceId)) {
-                try {
-                    val root = param.result as? ViewGroup
-                    if (root != null) {
-                        val pkg = root.context.packageName
-                        val res = root.resources
-                        val spacerId = res.getIdentifier("rail_spacer", "id", pkg)
-                        val railId2 = res.getIdentifier("rail", "id", pkg)
-                        if (spacerId != 0) {
-                            root.findViewById<View>(spacerId)?.let {
-                                it.layoutParams.width = 0; it.requestLayout()
-                                log(tagName, "AaUiHook: main rail_spacer zeroed (layout=$inflateId)")
-                            }
-                        }
-                        if (railId2 != 0) {
-                            root.findViewById<View>(railId2)?.let {
-                                it.layoutParams.width = 0; it.requestLayout()
-                                log(tagName, "AaUiHook: main rail zeroed (layout=$inflateId)")
-                            }
-                        }
-                    }
-                } catch (t: Throwable) { log(tagName, "AaUiHook: main rail zero error", t) }
+            if (inflateId == resLayoutLeftResourceId || inflateId == resLayoutRightResourceId ||
+                inflateId == resLayoutLeftCieloResourceId || inflateId == resLayoutRightCieloResourceId) {
+                // Sadece kaydet: sıfırlamayı facet bar inflate olduktan SONRA yap (inflate anında
+                // rail'i 0 yapınca AA facet bar'ı hiç inflate etmiyor -> panel kayboluyordu).
+                mainRailRoot = java.lang.ref.WeakReference(param.result as View)
+                log(tagName, "AaUiHook: main rail layout recorded (layout=$inflateId)")
                 return@hookAfter
             }
             if (inflateId !in resLayoutFacetBarIds) {
@@ -740,7 +723,7 @@ object AaUiHook: AaHook() {
                             log(tagName, "AaUiHook: ghost fallback error", t)
                         }
                     }
-                }, 2500)
+                }, 8000)
                 return
             } catch (t: Throwable) {
                 log(tagName, "AaUiHook: autoStart Car.createCar failed, fallback ghost", t)
@@ -806,25 +789,20 @@ object AaUiHook: AaHook() {
                     // AA ray slot'u (rail_spacer = coolwalk_vertical_rail_width) içeriği sağa
                     // itiyor -> siyah şerit. Gizliyken spacer 0 + rail 0 => içerik tam ekran.
                     // Gösterirken rail'i panel genişliğine açıyoruz; spacer 0 kalır (içerik zıplamaz).
-                    val pkg = ctx.packageName
-                    val rootForIds = bar.rootView as? ViewGroup
-                    val spacerId = ctx.resources.getIdentifier("rail_spacer", "id", pkg)
-                    val railId = ctx.resources.getIdentifier("rail", "id", pkg)
-                    val spacer: View? = if (spacerId != 0) rootForIds?.findViewById(spacerId) else null
-                    val rail: View? = if (railId != 0) rootForIds?.findViewById(railId) else null
-                    log(tagName, "autoHide: spacer=$spacer rail=$rail")
-                    fun setRailWidth(px: Int) {
-                        rail?.let {
-                            if (it.layoutParams.width != px) {
-                                it.layoutParams.width = px
-                                it.requestLayout()
-                            }
-                        }
-                    }
+                    // Ana AA layout'undaki rail_spacer (Space) -> 0: içerik soldan tam ekran.
+                    // Facet bar ayrı pencerede olduğu için dokunulmaz (panel kaybolmaz).
                     try {
-                        spacer?.let { it.layoutParams.width = 0; it.requestLayout() }
-                        setRailWidth(0)
-                    } catch (t: Throwable) { log(tagName, "autoHide: rail reset error", t) }
+                        val mainRoot = mainRailRoot?.get() as? ViewGroup
+                        val spacerId = mainRoot?.resources?.getIdentifier("rail_spacer", "id", mainRoot.context.packageName) ?: 0
+                        val spacer = if (spacerId != 0) mainRoot?.findViewById<View>(spacerId) else null
+                        if (spacer != null) {
+                            spacer.layoutParams.width = 0
+                            spacer.requestLayout()
+                            log(tagName, "autoHide: main rail_spacer zeroed")
+                        } else {
+                            log(tagName, "autoHide: main rail_spacer not found")
+                        }
+                    } catch (t: Throwable) { log(tagName, "autoHide: spacer zero error", t) }
 
                     var hideRunnable: Runnable? = null
                     fun hide() {
@@ -890,6 +868,10 @@ object AaUiHook: AaHook() {
     private var autoStartAttempts = 0
 
     private fun hookAutoStart(config: SharedPreferences) {
+        // Sadece ana gearhead sürecinde çalış (her alt süreçte tekrar tetikleniyordu)
+        if (android.app.ActivityThread.currentProcessName() != "com.google.android.projection.gearhead") {
+            return
+        }
         if (!AADisplayConfig.AutoOpen.get(config)) {
             log(tagName, "AaUiHook: autoStart disabled (AutoOpen=false)")
             return

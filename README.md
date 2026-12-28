@@ -1,67 +1,39 @@
-# AADisplay
+# AADisplay-Beta
 
-[![AADisplay](https://img.shields.io/badge/AADisplay-Project-blue?logo=github)](https://github.com/Nitsuya/AADisplay)
-[![GitHub Release](https://img.shields.io/github/v/release/Xposed-Modules-Repo/io.github.nitsuya.aa.display)](https://github.com/Xposed-Modules-Repo/io.github.nitsuya.aa.display/releases)
+> ⚠️ **Archived & unmaintained.** This fork is no longer developed — kept here for reference only.
+>
+> - **Want the open-source module?** Follow upstream → [`Nitsuya/AADisplay`](https://github.com/Nitsuya/AADisplay).
+> - **Want a maintained, ready-to-use app?** Try **KoalaMirror**, independently rebuilt from what we learned here → **[koalaauto/KoalaMirror](https://github.com/koalaauto/KoalaMirror)** — [download the APK](https://github.com/koalaauto/KoalaMirror/releases/latest), or read more at [koalamirror.com](https://koalamirror.com).
+>
+> Still GPL-3.0, with thanks to [@Nitsuya](https://github.com/Nitsuya). The original project README is preserved below. 🐨
+
+---
+
+[![AADisplay-Beta](https://img.shields.io/badge/AADisplayBeta-Project-blue?logo=github)](https://github.com/koalaauto/AADisplay-Beta)
+[![GitHub Release](https://img.shields.io/github/v/release/Xposed-Modules-Repo/io.github.bikekoala.aa.display.beta)](https://github.com/Xposed-Modules-Repo/io.github.bikekoala.aa.display.beta/releases)
 ![Xposed Module](https://img.shields.io/badge/Xposed-Module-blue)
-[![License](https://img.shields.io/github/license/nitsuya/AADisplay)](https://github.com/nitsuya/AADisplay/blob/main/LICENSE)
-![Android SDK min 31](https://img.shields.io/badge/Android%20SDK-%3E%3D%2031-brightgreen?logo=android)
-![Android SDK target 33](https://img.shields.io/badge/Android%20SDK-target%2033-brightgreen?logo=android)
+![Android SDK](https://img.shields.io/badge/Android%20SDK-min%2031%20%C2%B7%20target%2036-brightgreen?logo=android)
 
-Please do not post any AADisplay tutorial-related videos and pictures in public places, otherwise I will stop updating in regions other than China.
+A personal fork of [`Nitsuya/AADisplay`](https://github.com/Nitsuya/AADisplay) — an Xposed / LSPosed module that mirrors almost any app onto the Android Auto screen via a VirtualDisplay.
 
-让Android Auto显示任意应用, 基于VirtualDisplay的套娃方案, Star! Star! Star!
+## Requirements
 
-仅支持A12+, 需LSPosed, 部分ROM可能存在崩的可能性, 请自备救机的常识.
+- Android 12+ (SDK 31+; Android 10–11 unsupported)
+- Rooted device with **LSPosed** (or a compatible Xposed environment)
+- Working Android Auto (`com.google.android.projection.gearhead`)
 
-理论可以支持到A10+, 由于没有设备和过多精力维护, 所以没有支持, 如有能力自行PR.
+> Some ROMs may be unstable or crash — use at your own risk.
 
-与本项目无关的问题请勿提交Issue, 必关! 例如: Magisk/LSPosed环境安装, AA无法连接/使用 等等相关的问题.
+## Usage
 
------
+1. Enable the module in **LSPosed**, scoped to **System Framework** + **Android Auto**.
+2. Set your launcher's package name in the module settings.
+3. Optional: tune **DPI** for the car screen, or inject Android Auto **properties**.
 
-## 使用方法
-- LSPosed开启本模块,勾选System Framework和Android Auto,安装你喜爱的启动器,并在模块设置中填写包名.
-- 建议设置Dpi,会对使用应用上下文绘制UI的叼毛应用得到改善.
-- 添加Properties AA相关参数,可对AA的配置进行Hook修改,仅支持基础类型参数.
-- 自动绕过Android Auto对AA应用本身安装来源的检测.
-- Root权限仅对用户配置的Shell命令执行使用,若无需求可不给.
+Root is only used for user-configured shell commands — deny it if you don't need that.
 
-## 免责声明
-- 使用本模块即代表自愿承担一切后果, 包括但不限于 设备损坏, 驾车事故.
-- 任何由本项目衍生出的项目, 本项目不承担任何责任.
-- 本项目保证永久开源, 欢迎提交 Issue 或者 PR, 但请不要提交用于非法用途的功能.
-- 开发者可能在任何时间**停止更新**或**删除项目**
+For build instructions and full details, see the upstream project: [`Nitsuya/AADisplay`](https://github.com/Nitsuya/AADisplay).
 
-## 用爱发电
-[捐赠 Donation](https://afdian.com/a/nitsuya)
+## License
 
-CNY:
-- [Eclair234](https://github.com/Eclair234) 350
-- 守望先锋真难玩(某安) 50
-- 狐仙(某Q) 25
-- 匿名 20+50
-
-## Thanks
-
-### 库
-
-[AOSP](https://source.android.com/)
-
-[YAMF](https://github.com/duzhaokun123/YAMF)
-
-[DexKit](https://github.com/LuckyPray/DexKit)
-
-[Hide-My-Applist](https://github.com/Dr-TSNG/Hide-My-Applist)
-
-[HiddenApi](https://github.com/RikkaW/HiddenApi)
-
-[LSPosed](https://github.com/LSPosed/LSPosed)
-
-[xposed](https://forum.xda-developers.com/xposed)
-
-[Material](https://material.io/)
-
-[QAuxiliary](https://github.com/cinit/QAuxiliary)
-
-[ViewBindingUtil](https://github.com/matsudamper/ViewBindingUtil)
-
+Same as upstream — see `LICENSE`.

@@ -1,10 +1,13 @@
 package io.github.nitsuya.aa.display.xposed.hook.aa
 
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -452,14 +455,7 @@ object AaUiHook: AaHook() {
                 aaFacetBar.post {
                     runMain {
                         delay(1000)
-                        try{
-                            startMethod?.invoke(null, Intent().apply {
-                                component = ComponentName(BuildConfig.APPLICATION_ID, AaActivityService::class.java.name)
-                                putExtra("android.intent.extra.PACKAGE_NAME", BuildConfig.APPLICATION_ID)
-                            })
-                        } catch (e: Throwable) {
-                            log(tagName, "CarSystemUiControllerService.a start app error", e)
-                        }
+                        startAaDisplay()
                     }
                 }
             }
@@ -650,13 +646,72 @@ object AaUiHook: AaHook() {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // AA 18.2+: "com.google.android.projection.gearhead.service.CarSystemUiControllerService"
+    // sınıfı tamamen kaldırıldı (5 dex'te de yok) -> eski startMethod null kalıyordu.
+    // AA 18.2 aynı işi GhostActivity ile yapıyor (AA'nın kendi kodu: jnp ctor):
+    //   component = gearhead/com.google.android.apps.auto.client.activity.ghost.GhostActivity
+    //   extra "CarActivityServiceComponentName" = ComponentName(pkg, CarActivityService)
+    //   extra "DisplayDebugContent" = false
+    //   flags = NEW_TASK | MULTIPLE_TASK | EXCLUDE_FROM_RECENTS
+    //   ActivityOptions.makeBasic().setLaunchDisplayId(<AA projeksiyon display id>)
+    // GhostActivity AA projeksiyon display'i dışında başlatılırsa kendini kapatır,
+    // bu yüzden doğru display id şart (18.2 AA: "Finishing GhostActivity cold started ...").
+    // ---------------------------------------------------------------------
+    private fun startAaDisplay() {
+        val svcComponent = ComponentName(BuildConfig.APPLICATION_ID, AaActivityService::class.java.name)
+        try {
+            val old = startMethod
+            if (old != null) {   // AA <= 17: eski yol
+                old.invoke(null, Intent().apply {
+                    component = svcComponent
+                    putExtra("android.intent.extra.PACKAGE_NAME", BuildConfig.APPLICATION_ID)
+                })
+                return
+            }
+            val ctx = InitFields.appContext
+            val ghost = ComponentName(ctx.packageName, "com.google.android.apps.auto.client.activity.ghost.GhostActivity")
+            val intent = Intent().apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+                component = ghost
+                putExtra("CarActivityServiceComponentName", svcComponent)
+                putExtra("DisplayDebugContent", false)
+            }
+            val dm = ctx.getSystemService(DisplayManager::class.java)
+            log(tagName, "AaUiHook: displays=" + dm?.displays?.map { "${it.displayId}:${it.name}" })
+            val displayId = findProjectionDisplayId(dm)
+            val options = if (displayId != null) ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle() else null
+            if (options != null) ctx.startActivity(intent, options) else ctx.startActivity(intent)
+            log(tagName, "AaUiHook: ghost start invoked displayId=$displayId")
+        } catch (e: Throwable) {
+            log(tagName, "AaUiHook: ghost start failed", e)
+        }
+    }
+
+    // AA projeksiyon display'ini bul: default display ve kendi sanal ekranımız ("AADisplay-*") hariç,
+    // adı AA'ya benzeyen ilk ekran (check: logcat'te displays= satırına bakılır).
+    private fun findProjectionDisplayId(dm: DisplayManager?): Int? {
+        val displays = dm?.displays ?: return null
+        val candidates = displays.filter { d ->
+            d.displayId != Display.DEFAULT_DISPLAY && !(d.name ?: "").startsWith("AADisplay-")
+        }
+        val preferred = candidates.firstOrNull { d ->
+            val n = d.name ?: ""
+            n.contains("Android Auto", true) || n.contains("CarVirtual", true) || n.contains("Projection", true)
+        }
+        return (preferred ?: candidates.firstOrNull())?.displayId
+    }
+
     private fun hookRadius(config: SharedPreferences) {
         if(!AADisplayConfig.ForceRightAngle.get(config)){
             return
         }
         try{
             findConstructor("com.google.android.gms.car.ProjectionWindowDecorationParams"){
-                parameterCount == 9
+                // AA 16.x: 9 param (IIIIIIIZZ)
+                // AA 18.2: 12 param (IIIIIIIZZI + DropShadowParams + ProjectionWindowDragParams)
+                // -> ilk 9'u aynı; `f` alanı hâlâ cornerRadius (index 5) => args[5]=0 doğru.
+                parameterCount >= 9
                 && parameterTypes[0] == Int::class.javaPrimitiveType //outlineLeft
                 && parameterTypes[1] == Int::class.javaPrimitiveType //outlineTop
                 && parameterTypes[2] == Int::class.javaPrimitiveType //outlineRight

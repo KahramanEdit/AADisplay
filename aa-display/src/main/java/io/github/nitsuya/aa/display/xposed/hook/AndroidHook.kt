@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.IPackageManager
 import android.content.res.Configuration
 import android.os.Build
+import android.os.PowerManager
 import com.github.kyuubiran.ezxhelper.utils.*
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.callbacks.XC_LoadPackage
@@ -89,7 +90,10 @@ object AndroidHook : BaseHook() {
                             && parameterCount == 3
                             && parameterTypes[0] == Long::class.javaPrimitiveType //eventTime
                             && parameterTypes[1] == Int::class.javaPrimitiveType //count
-                            && parameterTypes[2] == Boolean::class.javaPrimitiveType //beganFromNonInteractive
+                            // Android 15 / AA<=17 : (JIZ) 3. arg = beganFromNonInteractive
+                            // Android 16 / AA 18+ : (JII) 3. arg int (onPress/onKeyUp hep 1 yolluyor)
+                            && (parameterTypes[2] == Boolean::class.javaPrimitiveType
+                                || parameterTypes[2] == Int::class.javaPrimitiveType)
                 }
             } catch (e: Throwable){
                 log(tagName,  "Power PhoneWindowManager.powerPress", e)
@@ -97,10 +101,25 @@ object AndroidHook : BaseHook() {
             }
         }
         private var hookPower : XC_MethodHook.Unhook? = null
+
+        // (JIZ) ise arg Boolean (eski davranış). (JII) ise arg anlamsız (hep 1) ->
+        // ekranın gerçek durumu PowerManager.isInteractive'ten okunur.
+        // Okunamazsa null döner ve powerPress'e dokunulmaz (ekran kapalı kalmasın).
+        private fun beganFromNonInteractive(arg: Any?): Boolean? {
+            if (arg is Boolean) return arg
+            return try {
+                !CoreManagerService.systemContext.getSystemService(PowerManager::class.java).isInteractive
+            } catch (e: Throwable) {
+                log(tagName, "Power: interactive state unavailable", e)
+                null
+            }
+        }
+
         fun hook(){
             unHook()
             hookPower = powerPress?.hookBefore {
-                if (!(it.args[2] as Boolean)) {
+                val fromNonInteractive = beganFromNonInteractive(it.args[2]) ?: return@hookBefore
+                if (!fromNonInteractive) {
                     CoreApi.toggleDisplayPower()
                     it.abortMethod()
                 } else {

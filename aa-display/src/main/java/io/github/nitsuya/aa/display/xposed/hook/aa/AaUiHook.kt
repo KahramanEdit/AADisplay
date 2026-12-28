@@ -109,6 +109,7 @@ object AaUiHook: AaHook() {
     // inflate 即自愈、全程在 try/catch 内不崩、车机横竖切换低频，故接受不另加锁/配对。
     @Volatile private var bottomBarMode = false
     private var mainRailRoot: java.lang.ref.WeakReference<View>? = null
+    @Volatile private var carUiEntry: Any? = null
 
     // 16.1 旧竖排栏 inflate gh_coolwalk_vertical_facet_bar；16.7 cielo 竖排栏运行时
     // inflate 横版 gh_coolwalk_facet_bar(LHD)/gh_coolwalk_facet_bar_rhd(RHD)。三者任一
@@ -204,6 +205,7 @@ object AaUiHook: AaHook() {
         hookFacetBar(config)
         hookRadius(config)
         hookAutoStart(config)
+        hookCarUiEntry()
     }
 
     private fun printBundle(extras: Bundle, index: Int): String{
@@ -447,6 +449,18 @@ object AaUiHook: AaHook() {
                 // rail'i 0 yapınca AA facet bar'ı hiç inflate etmiyor -> panel kayboluyordu).
                 mainRailRoot = java.lang.ref.WeakReference(param.result as View)
                 log(tagName, "AaUiHook: main rail layout recorded (layout=$inflateId)")
+                // Her inflate'te (AA layout'u yeniden kurdukça) spacer'i tekrar 0'a çek.
+                // post: inflate döndükten sonra -> AA facet bar inflate'i engellenmez.
+                try {
+                    val r = param.result as View
+                    r.post {
+                        try {
+                            val id = r.resources.getIdentifier("rail_spacer", "id", r.context.packageName)
+                            val sp = if (id != 0) r.findViewById<View>(id) else null
+                            if (sp != null) { sp.layoutParams.width = 0; sp.requestLayout() }
+                        } catch (t: Throwable) { log(tagName, "post spacer zero err", t) }
+                    }
+                } catch (t: Throwable) {}
                 return@hookAfter
             }
             if (inflateId !in resLayoutFacetBarIds) {
@@ -695,6 +709,27 @@ object AaUiHook: AaHook() {
             }
             val ctx = InitFields.appContext
 
+            // En iyi yol: AA'nın uygulama listesi nesnesi (CarUiEntry.startCarActivity) —
+            // manuel tıklamanın birebir aynısı.
+            val ui = carUiEntry
+            if (ui != null) {
+                try {
+                    val m = ui.javaClass.getMethod("startCarActivity", Intent::class.java)
+                    val launch = Intent().apply {
+                        component = svcComponent
+                        putExtra("android.intent.extra.PACKAGE_NAME", BuildConfig.APPLICATION_ID)
+                        putExtra("ANDROID_AUTO_APP_LAUNCHER_INTENT", true)
+                    }
+                    m.invoke(ui, launch)
+                    log(tagName, "AaUiHook: autoStart via CarUiEntry.startCarActivity")
+                    return
+                } catch (t: Throwable) {
+                    log(tagName, "AaUiHook: carUiEntry start error", t)
+                }
+            } else {
+                log(tagName, "AaUiHook: carUiEntry null, fallback createCar")
+            }
+
             // AA 18.2: uygulama listesine tıklamakla aynı yol -> CarFirstPartyManager.startCarActivity.
             // (GhostActivity sadece boş bir yer tutucu açıyor, servisi AA bağlamıyor.)
             val connected = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -855,6 +890,21 @@ object AaUiHook: AaHook() {
             }
         } catch (t: Throwable) {
             log(tagName, "autoHide: setup error", t)
+        }
+    }
+
+    // AA'nın uygulama listesi tıklaması: CarUiEntry.startCarActivity(Intent).
+    // Constructor'ı hook'layıp örneği saklıyoruz; auto-open doğrudan onu çağıracak.
+    private fun hookCarUiEntry() {
+        try {
+            findConstructor("com.google.android.gearhead.appdecor.CarUiEntry") { parameterCount >= 3 }
+                .hookAfter { param ->
+                    carUiEntry = param.thisObject
+                    log(tagName, "AaUiHook: CarUiEntry captured")
+                }
+            log(tagName, "AaUiHook: CarUiEntry ctor hooked")
+        } catch (t: Throwable) {
+            log(tagName, "AaUiHook: CarUiEntry hook failed", t)
         }
     }
 

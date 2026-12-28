@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.nitsuya.aa.display"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3013
-        versionName = "0.26#16.7+beta-fix9"
+        versionCode = 3014
+        versionName = "0.26#16.7+beta-fix10"
         buildConfigField("long", "BUILD_TIME", buildTime.toString())
     }
 

@@ -854,8 +854,9 @@ object AaUiHook: AaHook() {
                         log(tagName, "autoHide: bar width=0, skip")
                         return@post
                     }
-                    bar.translationX = -w.toFloat()
-                    bar.alpha = 0f
+                    val sliverPx = 3
+                    bar.translationX = (-w + sliverPx).toFloat()
+                    bar.alpha = 1f
 
                     // AA ray slot'u (rail_spacer = coolwalk_vertical_rail_width) içeriği sağa
                     // itiyor -> siyah şerit. Gizliyken spacer 0 + rail 0 => içerik tam ekran.
@@ -877,7 +878,7 @@ object AaUiHook: AaHook() {
 
                     var hideRunnable: Runnable? = null
                     fun hide() {
-                        bar.animate().translationX(-w.toFloat()).alpha(0f).setDuration(200).start()
+                        bar.animate().translationX((-w + sliverPx).toFloat()).setDuration(200).start()
                     }
                     fun scheduleHide() {
                         hideRunnable?.let { bar.removeCallbacks(it) }
@@ -886,7 +887,7 @@ object AaUiHook: AaHook() {
                         bar.postDelayed(r, hideDelayMs)
                     }
                     fun show() {
-                        bar.animate().translationX(0f).alpha(1f).setDuration(200).start()
+                        bar.animate().translationX(0f).setDuration(200).start()
                         scheduleHide()
                     }
 
@@ -941,22 +942,25 @@ object AaUiHook: AaHook() {
             val railV: View? = if (railId != 0) root.findViewById(railId) else null
             if (logIt) log(tagName, "railZeroer: spacer=$sp rail=$railV")
 
+            // 0 genişlik AA'yı çökertiyor ("Virtual display width must be positive") ->
+            // 3 px'lik ince şerit bırakıyoruz (kullanıcı buradan çekip paneli açıyor).
+            val SLIVER = 3
             fun zeroIfNeeded(tag: String) {
                 try {
-                    if (sp != null && sp.layoutParams.width != 0) {
-                        sp.layoutParams.width = 0; sp.requestLayout()
-                        if (logIt) log(tagName, "railZeroer: spacer -> 0 ($tag)")
+                    if (sp != null && sp.layoutParams.width != SLIVER) {
+                        sp.layoutParams.width = SLIVER; sp.requestLayout()
+                        if (logIt) log(tagName, "railSlim: spacer -> $SLIVER ($tag)")
                     }
-                    if (railV != null && railV.layoutParams.width != 0) {
-                        railV.layoutParams.width = 0; railV.requestLayout()
-                        if (logIt) log(tagName, "railZeroer: rail -> 0 ($tag)")
+                    if (railV != null && railV.layoutParams.width != SLIVER) {
+                        railV.layoutParams.width = SLIVER; railV.requestLayout()
+                        if (logIt) log(tagName, "railSlim: rail -> $SLIVER ($tag)")
                     }
-                } catch (t: Throwable) { log(tagName, "railZeroer err", t) }
+                } catch (t: Throwable) { log(tagName, "railSlim err", t) }
             }
 
             zeroIfNeeded("post")
             if (logIt) root.viewTreeObserver.addOnGlobalLayoutListener {
-                if ((sp != null && sp.width > 0) || (railV != null && railV.width > 0)) {
+                if ((sp != null && sp.width > 3) || (railV != null && railV.width > 3)) {
                     zeroIfNeeded("layout")
                 }
             }

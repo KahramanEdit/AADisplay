@@ -41,6 +41,7 @@ import io.github.nitsuya.aa.display.util.startCarAaDisplay
 import io.github.nitsuya.aa.display.xposed.hook.AaHook
 import io.github.nitsuya.aa.display.xposed.hook.abortMethod
 import io.github.nitsuya.aa.display.xposed.log
+import io.github.nitsuya.aa.display.xposed.logDisk
 import io.github.nitsuya.template.bases.runMain
 import io.github.qauxv.ui.CommonContextWrapper
 import kotlinx.coroutines.delay

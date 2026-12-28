@@ -7,6 +7,8 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.hardware.display.DisplayManager
+import android.support.car.Car
+import android.support.car.CarConnectionCallback
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
@@ -34,6 +36,8 @@ import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.service.AaActivityService
 import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.getGmsCarFirstPartyManager
+import io.github.nitsuya.aa.display.util.startCarAaDisplay
 import io.github.nitsuya.aa.display.xposed.hook.AaHook
 import io.github.nitsuya.aa.display.xposed.hook.abortMethod
 import io.github.nitsuya.aa.display.xposed.log
@@ -676,6 +680,28 @@ object AaUiHook: AaHook() {
                 return
             }
             val ctx = InitFields.appContext
+
+            // AA 18.2: uygulama listesine tıklamakla aynı yol -> CarFirstPartyManager.startCarActivity.
+            // (GhostActivity sadece boş bir yer tutucu açıyor, servisi AA bağlamıyor.)
+            try {
+                Car.createCar(ctx, object : CarConnectionCallback() {
+                    override fun onConnected(car: Car) {
+                        try {
+                            val mgr = car.getGmsCarFirstPartyManager()
+                            logDisk(tagName, "AaUiHook: autoStart CarFirstPartyManager=$mgr")
+                            mgr?.startCarAaDisplay()
+                            logDisk(tagName, "AaUiHook: autoStart startCarActivity invoked")
+                        } catch (t: Throwable) {
+                            log(tagName, "AaUiHook: autoStart CarFirstParty error", t)
+                        }
+                    }
+                    override fun onDisconnected(car: Car) {}
+                })
+                return
+            } catch (t: Throwable) {
+                log(tagName, "AaUiHook: autoStart Car.createCar failed, fallback ghost", t)
+            }
+
             val ghost = ComponentName(ctx.packageName, "com.google.android.apps.auto.client.activity.ghost.GhostActivity")
             val intent = Intent().apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
@@ -717,7 +743,7 @@ object AaUiHook: AaHook() {
         try {
             val density = ctx.resources.displayMetrics.density
             val edgePx = (28 * density).toInt()
-            val hideDelayMs = 10_000L
+            val hideDelayMs = 6_000L
 
             bar.post {
                 try {
@@ -729,9 +755,33 @@ object AaUiHook: AaHook() {
                     bar.translationX = -w.toFloat()
                     bar.alpha = 0f
 
+                    // AA ray slot'u (rail_spacer = coolwalk_vertical_rail_width) içeriği sağa
+                    // itiyor -> siyah şerit. Gizliyken spacer 0 + rail 0 => içerik tam ekran.
+                    // Gösterirken rail'i panel genişliğine açıyoruz; spacer 0 kalır (içerik zıplamaz).
+                    val pkg = ctx.packageName
+                    val rootForIds = bar.rootView as? ViewGroup
+                    val spacerId = ctx.resources.getIdentifier("rail_spacer", "id", pkg)
+                    val railId = ctx.resources.getIdentifier("rail", "id", pkg)
+                    val spacer: View? = if (spacerId != 0) rootForIds?.findViewById(spacerId) else null
+                    val rail: View? = if (railId != 0) rootForIds?.findViewById(railId) else null
+                    log(tagName, "autoHide: spacer=$spacer rail=$rail")
+                    fun setRailWidth(px: Int) {
+                        rail?.let {
+                            if (it.layoutParams.width != px) {
+                                it.layoutParams.width = px
+                                it.requestLayout()
+                            }
+                        }
+                    }
+                    try {
+                        spacer?.let { it.layoutParams.width = 0; it.requestLayout() }
+                        setRailWidth(0)
+                    } catch (t: Throwable) { log(tagName, "autoHide: rail reset error", t) }
+
                     var hideRunnable: Runnable? = null
                     fun hide() {
-                        bar.animate().translationX(-w.toFloat()).alpha(0f).setDuration(200).start()
+                        bar.animate().translationX(-w.toFloat()).alpha(0f).setDuration(200)
+                            .withEndAction { setRailWidth(0) }.start()
                     }
                     fun scheduleHide() {
                         hideRunnable?.let { bar.removeCallbacks(it) }
@@ -740,6 +790,7 @@ object AaUiHook: AaHook() {
                         bar.postDelayed(r, hideDelayMs)
                     }
                     fun show() {
+                        setRailWidth(w)
                         bar.animate().translationX(0f).alpha(1f).setDuration(200).start()
                         scheduleHide()
                     }
@@ -790,7 +841,7 @@ object AaUiHook: AaHook() {
     // (Önceki tek yol, facet bar inflate hook'una bağlıydı -> bazen hiç tetiklenmiyordu.)
     // ---------------------------------------------------------------------
     private var autoStartLastAt = 0L
-    private val autoStartedDisplays = java.util.Collections.synchronizedSet(java.util.HashSet<Int>())
+    private var autoStartAttempts = 0
 
     private fun hookAutoStart(config: SharedPreferences) {
         if (!AADisplayConfig.AutoOpen.get(config)) {
@@ -807,12 +858,13 @@ object AaUiHook: AaHook() {
                     log(tagName, "AaUiHook: autoStart ($reason) no projection display yet")
                     return
                 }
-                if (!autoStartedDisplays.add(id)) {
-                    log(tagName, "AaUiHook: autoStart ($reason) displayId=$id already handled")
-                    return
-                }
+                // dedup: 15 sn cooldown + en fazla 3 deneme (eskiden set bir kez eklenince
+                // tekrar denemiyordu -> auto-open tamamen çalışmıyordu)
                 val now = System.currentTimeMillis()
-                if (now - autoStartLastAt < 3000) return
+                if (now - autoStartLastAt < 15_000) return
+                if (autoStartAttempts >= 3 && now - autoStartLastAt < 60_000) return
+                if (now - autoStartLastAt > 60_000) autoStartAttempts = 0
+                autoStartAttempts++
                 autoStartLastAt = now
                 log(tagName, "AaUiHook: autoStart ($reason) displayId=$id")
                 runMain {
@@ -829,9 +881,7 @@ object AaUiHook: AaHook() {
                     log(tagName, "AaUiHook: display added id=$displayId name=" + dm.getDisplay(displayId)?.name)
                     tryAutoStart("displayAdded:$displayId")
                 }
-                override fun onDisplayRemoved(displayId: Int) {
-                    autoStartedDisplays.remove(displayId)
-                }
+                override fun onDisplayRemoved(displayId: Int) {}
                 override fun onDisplayChanged(displayId: Int) {}
             }, Handler(Looper.getMainLooper()))
             log(tagName, "AaUiHook: autoStart display listener registered")

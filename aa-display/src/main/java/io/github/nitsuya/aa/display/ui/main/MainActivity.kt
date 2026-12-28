@@ -86,6 +86,39 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
             baseBinding.systemVersion.text = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         }
         baseBinding.rootPrivilege.text = if(Shell.getShell().isRoot) "YES" else "NO"
+        initAaVersion()
+    }
+
+    // Geliştirdiğimiz / doğrulanmış AA sürümleri (major.minor)
+    private val supportedAaVersions = setOf("16.1", "16.7", "18.2")
+
+    @SuppressLint("SetTextI18n")
+    private fun initAaVersion() {
+        val versionName = try {
+            packageManager.getPackageInfo("com.google.android.projection.gearhead", 0).versionName
+        } catch (t: Throwable) {
+            null
+        }
+        if (versionName.isNullOrBlank()) {
+            baseBinding.aaVersionIcon.setImageResource(R.drawable.ic_warning_amber_24)
+            baseBinding.aaVersionIcon.setColorFilter(theme.getAttr(android.R.attr.colorError).data)
+            baseBinding.aaVersion.text = "not installed"
+            baseBinding.aaVersion.setTextColor(theme.getAttr(android.R.attr.colorError).data)
+            return
+        }
+        val short = versionName.split(".").take(2).joinToString(".")
+        val supported = short in supportedAaVersions
+        if (supported) {
+            baseBinding.aaVersionIcon.setImageResource(R.drawable.ic_round_check_circle_24)
+            baseBinding.aaVersionIcon.setColorFilter(theme.getAttr(android.R.attr.colorPrimary).data)
+            baseBinding.aaVersion.text = versionName
+            baseBinding.aaVersion.setTextColor(theme.getAttr(android.R.attr.colorPrimary).data)
+        } else {
+            baseBinding.aaVersionIcon.setImageResource(R.drawable.ic_warning_amber_24)
+            baseBinding.aaVersionIcon.setColorFilter(theme.getAttr(android.R.attr.colorError).data)
+            baseBinding.aaVersion.text = "$versionName (${getString(R.string.aa_version_unsupported)})"
+            baseBinding.aaVersion.setTextColor(theme.getAttr(android.R.attr.colorError).data)
+        }
     }
 
     override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
@@ -104,7 +137,7 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
             }
             R.id.github -> {
                 startActivity(Intent(Intent.ACTION_VIEW).apply {
-                    data = "https://github.com/Nitsuya/AADisplay".toUri()
+                    data = "https://github.com/KahramanEdit/AADisplay".toUri()
                 })
                 true
             }

@@ -109,6 +109,7 @@ object AaUiHook: AaHook() {
     // inflate 即自愈、全程在 try/catch 内不崩、车机横竖切换低频，故接受不另加锁/配对。
     @Volatile private var bottomBarMode = false
     private var mainRailRoot: java.lang.ref.WeakReference<View>? = null
+    private var projectionCtxClass: String? = null
     @Volatile private var carUiEntry: Any? = null
 
     // 16.1 旧竖排栏 inflate gh_coolwalk_vertical_facet_bar；16.7 cielo 竖排栏运行时
@@ -155,6 +156,27 @@ object AaUiHook: AaHook() {
             startMethod = loadClass("com.google.android.projection.gearhead.service.CarSystemUiControllerService").staticMethod("a", null, argTypes(Intent::class.java))
         } catch (e: Throwable){
             log(tagName,  "AaUiHook: not found CarSystemUiControllerService.a static method", e)
+        }
+
+        // GH.ProjectionContext (Lnsk): AA 18.2 projeksiyon bağlamı. static a() -> instance,
+        // i(Intent) -> AADisplay gibi CarActivityService'leri başlatır (uygulama listesi yolu).
+        try {
+            val pc = bridge.findClass(
+                org.luckypray.dexkit.query.FindClass().apply {
+                    searchPackages = listOf("")
+                    matcher = org.luckypray.dexkit.query.matchers.ClassMatcher().apply {
+                        usingStrings(
+                            org.luckypray.dexkit.query.StringMatcherList().apply {
+                                add("GH.ProjectionContext", StringMatchType.Equals, false)
+                            }
+                        )
+                    }
+                }
+            )
+            projectionCtxClass = pc.firstOrNull()?.name
+            log(tagName, "AaUiHook: projectionCtxClass=$projectionCtxClass (${pc.size})")
+        } catch (t: Throwable) {
+            log(tagName, "AaUiHook: projectionCtxClass lookup failed", t)
         }
 
         resLayoutFacetBarIds.clear()
@@ -453,8 +475,11 @@ object AaUiHook: AaHook() {
                 // post: inflate döndükten sonra -> AA facet bar inflate'i engellenmez.
                 try {
                     val r = param.result as View
-                    r.post { installRailZeroer(r) }
-                } catch (t: Throwable) {}
+                    installRailZeroer(r)
+                    val h = android.os.Handler(android.os.Looper.getMainLooper())
+                    h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 600)
+                    h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 1500)
+                } catch (t: Throwable) { log(tagName, "rainZero install err", t) }
                 return@hookAfter
             }
             if (inflateId !in resLayoutFacetBarIds) {
@@ -703,6 +728,27 @@ object AaUiHook: AaHook() {
             }
             val ctx = InitFields.appContext
 
+            // AA 18.2 :projection bağlamı: GH.ProjectionContext.i(Intent) — uygulama listesindeki
+            // tıklamanın yaptığı işin aynısını yapar (CarActivityService başlatır).
+            val pcName = projectionCtxClass
+            if (pcName != null) {
+                try {
+                    val cls = Class.forName(pcName)
+                    val inst = cls.getMethod("a").invoke(null)
+                    val m = cls.getMethod("i", Intent::class.java)
+                    m.invoke(inst, Intent().apply {
+                        component = svcComponent
+                        putExtra("android.intent.extra.PACKAGE_NAME", BuildConfig.APPLICATION_ID)
+                    })
+                    log(tagName, "AaUiHook: autoStart via ProjectionContext.i()")
+                    return
+                } catch (t: Throwable) {
+                    log(tagName, "AaUiHook: ProjectionContext start failed", t)
+                }
+            } else {
+                log(tagName, "AaUiHook: projectionCtxClass null")
+            }
+
             // En iyi yol: AA'nın uygulama listesi nesnesi (CarUiEntry.startCarActivity) —
             // manuel tıklamanın birebir aynısı.
             val ui = carUiEntry
@@ -890,30 +936,30 @@ object AaUiHook: AaHook() {
     // Siyah şerit (ana AA layout'undaki rail_spacer + rail View) -> 0.
     // Sadece inflate anında bir kez sıfırlamak yetmiyor: AA sonradan tekrar genişlik
     // verebiliyor. GlobalLayoutListener her layout'ta kontrol edip geri 0'a çekiyor.
-    private fun installRailZeroer(root: View) {
+    private fun installRailZeroer(root: View, logIt: Boolean = true) {
         try {
             val pkg = root.context.packageName
             val spId = root.resources.getIdentifier("rail_spacer", "id", pkg)
             val railId = root.resources.getIdentifier("rail", "id", pkg)
             val sp: View? = if (spId != 0) root.findViewById(spId) else null
             val railV: View? = if (railId != 0) root.findViewById(railId) else null
-            log(tagName, "railZeroer: spacer=$sp rail=$railV")
+            if (logIt) log(tagName, "railZeroer: spacer=$sp rail=$railV")
 
             fun zeroIfNeeded(tag: String) {
                 try {
                     if (sp != null && sp.layoutParams.width != 0) {
                         sp.layoutParams.width = 0; sp.requestLayout()
-                        log(tagName, "railZeroer: spacer -> 0 ($tag)")
+                        if (logIt) log(tagName, "railZeroer: spacer -> 0 ($tag)")
                     }
                     if (railV != null && railV.layoutParams.width != 0) {
                         railV.layoutParams.width = 0; railV.requestLayout()
-                        log(tagName, "railZeroer: rail -> 0 ($tag)")
+                        if (logIt) log(tagName, "railZeroer: rail -> 0 ($tag)")
                     }
                 } catch (t: Throwable) { log(tagName, "railZeroer err", t) }
             }
 
             zeroIfNeeded("post")
-            root.viewTreeObserver.addOnGlobalLayoutListener {
+            if (logIt) root.viewTreeObserver.addOnGlobalLayoutListener {
                 if ((sp != null && sp.width > 0) || (railV != null && railV.width > 0)) {
                     zeroIfNeeded("layout")
                 }

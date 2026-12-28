@@ -161,18 +161,14 @@ object AaUiHook: AaHook() {
         // GH.ProjectionContext (Lnsk): AA 18.2 projeksiyon bağlamı. static a() -> instance,
         // i(Intent) -> AADisplay gibi CarActivityService'leri başlatır (uygulama listesi yolu).
         try {
-            val pc = bridge.findClass(
-                org.luckypray.dexkit.query.FindClass().apply {
-                    searchPackages = listOf("")
-                    matcher = org.luckypray.dexkit.query.matchers.ClassMatcher().apply {
-                        usingStrings(
-                            org.luckypray.dexkit.query.StringMatcherList().apply {
-                                add("GH.ProjectionContext", StringMatchType.Equals, false)
-                            }
-                        )
+            val pc = bridge.findClass {
+                searchPackages = listOf("")
+                matcher {
+                    usingStrings {
+                        add("GH.ProjectionContext", StringMatchType.Equals, false)
                     }
                 }
-            )
+            }
             projectionCtxClass = pc.firstOrNull()?.name
             log(tagName, "AaUiHook: projectionCtxClass=$projectionCtxClass (${pc.size})")
         } catch (t: Throwable) {

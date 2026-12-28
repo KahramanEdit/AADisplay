@@ -453,13 +453,7 @@ object AaUiHook: AaHook() {
                 // post: inflate döndükten sonra -> AA facet bar inflate'i engellenmez.
                 try {
                     val r = param.result as View
-                    r.post {
-                        try {
-                            val id = r.resources.getIdentifier("rail_spacer", "id", r.context.packageName)
-                            val sp = if (id != 0) r.findViewById<View>(id) else null
-                            if (sp != null) { sp.layoutParams.width = 0; sp.requestLayout() }
-                        } catch (t: Throwable) { log(tagName, "post spacer zero err", t) }
-                    }
+                    r.post { installRailZeroer(r) }
                 } catch (t: Throwable) {}
                 return@hookAfter
             }
@@ -890,6 +884,42 @@ object AaUiHook: AaHook() {
             }
         } catch (t: Throwable) {
             log(tagName, "autoHide: setup error", t)
+        }
+    }
+
+    // Siyah şerit (ana AA layout'undaki rail_spacer + rail View) -> 0.
+    // Sadece inflate anında bir kez sıfırlamak yetmiyor: AA sonradan tekrar genişlik
+    // verebiliyor. GlobalLayoutListener her layout'ta kontrol edip geri 0'a çekiyor.
+    private fun installRailZeroer(root: View) {
+        try {
+            val pkg = root.context.packageName
+            val spId = root.resources.getIdentifier("rail_spacer", "id", pkg)
+            val railId = root.resources.getIdentifier("rail", "id", pkg)
+            val sp: View? = if (spId != 0) root.findViewById(spId) else null
+            val railV: View? = if (railId != 0) root.findViewById(railId) else null
+            log(tagName, "railZeroer: spacer=$sp rail=$railV")
+
+            fun zeroIfNeeded(tag: String) {
+                try {
+                    if (sp != null && sp.layoutParams.width != 0) {
+                        sp.layoutParams.width = 0; sp.requestLayout()
+                        log(tagName, "railZeroer: spacer -> 0 ($tag)")
+                    }
+                    if (railV != null && railV.layoutParams.width != 0) {
+                        railV.layoutParams.width = 0; railV.requestLayout()
+                        log(tagName, "railZeroer: rail -> 0 ($tag)")
+                    }
+                } catch (t: Throwable) { log(tagName, "railZeroer err", t) }
+            }
+
+            zeroIfNeeded("post")
+            root.viewTreeObserver.addOnGlobalLayoutListener {
+                if ((sp != null && sp.width > 0) || (railV != null && railV.width > 0)) {
+                    zeroIfNeeded("layout")
+                }
+            }
+        } catch (t: Throwable) {
+            log(tagName, "installRailZeroer error", t)
         }
     }
 

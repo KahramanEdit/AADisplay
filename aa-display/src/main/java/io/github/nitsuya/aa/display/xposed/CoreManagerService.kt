@@ -164,17 +164,19 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     override fun onDestroyDisplay(){
         // fix2: temizlik main thread'de çalışıyordu; system_server'ın ana thread'inde
         // yapılan native/release çağrıları ANR veya anlık çökme yapıyordu -> IO'ya al.
-        runIO {
+        // fix2b: onDestroy() içindeki view güncellemeleri (ibExitDisplay vs.) MAIN thread ister.
+        // (fix2'de burası runIO idi -> CalledFromWrongThreadException, çıkış butonu hiç görünmedi.)
+        // Sadece ağır temizlik (adapter.onDestroy) IO'ya taşınır.
+        runMain {
             logDisk(TAG, "onDestroyDisplay begin")
             try {
                 val win = mDisplayWindow
                 if (win == null) {
                     logDisk(TAG, "onDestroyDisplay: mDisplayWindow null, destroy adapter directly")
-                    safeDestroyAdapter()
-                    return@runIO
+                    runIO { safeDestroyAdapter() }
+                    return@runMain
                 }
                 win.onDestroy {
-                    // click handler main thread'de çalışır -> temizliği IO'ya taşı
                     runIO { safeDestroyAdapter() }
                 }
             } catch (t: Throwable) {

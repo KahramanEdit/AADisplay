@@ -13,8 +13,8 @@ fun log(tag: String, message: String, t: Throwable?) {
     }
 }
 // fix2: system_server çöküşlerinde logcat kaybolur -> kritik adımları diske yaz.
-// (/data/local/tmp dünyaca yazılabilir; root gerekmez, reboot'ta silinmez)
-private val DISK_LOG = java.io.File("/data/local/tmp/aad_exit.log")
+// (/data/system system_server tarafından yazılabilir; /data/local/tmp system_server için salt-okunur)
+private val DISK_LOG = java.io.File("/data/system/aad_exit.log")
 
 fun logDisk(tag: String, message: String) {
     log(tag, message)

@@ -85,7 +85,17 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
         } else {
             baseBinding.systemVersion.text = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         }
-        baseBinding.rootPrivilege.text = if(Shell.getShell().isRoot) "YES" else "NO"
+        val isRoot = Shell.getShell().isRoot
+        baseBinding.rootPrivilege.text = if(isRoot) "YES" else "NO"
+        if (isRoot) {
+            baseBinding.rootPrivilegeIcon.setImageResource(R.drawable.ic_round_check_circle_24)
+            baseBinding.rootPrivilegeIcon.setColorFilter(theme.getAttr(android.R.attr.colorPrimary).data)
+            baseBinding.rootPrivilege.setTextColor(theme.getAttr(android.R.attr.colorPrimary).data)
+        } else {
+            baseBinding.rootPrivilegeIcon.setImageResource(R.drawable.ic_warning_amber_24)
+            baseBinding.rootPrivilegeIcon.setColorFilter(theme.getAttr(android.R.attr.colorError).data)
+            baseBinding.rootPrivilege.setTextColor(theme.getAttr(android.R.attr.colorError).data)
+        }
         initAaVersion()
     }
 

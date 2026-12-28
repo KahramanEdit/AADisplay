@@ -21,3 +21,26 @@ Yanlış alarm: LayoutInfo ctor (11 param, 18.2 Lowd;) aslında kodun fallback'i
 
 DOĞRULANMADI: derleme/cihaz testi yapılmadı. GhostActivity yolu cihazda test edilince
 logcat'teki `AaUiHook: displays=` satırı ile display seçimi düzeltilebilir.
+
+## 0.26-fix2 — exit crash hardening
+
+Reported: after mirroring, tapping the in-app exit button made the screen go black
+and system_server restarted (SYSTEM_RESTART dropbox entry, no ANR, empty tombstone).
+
+Root-cause suspects found in the teardown path (all in system_server):
+- `CoreManagerService.onDestroyDisplay()` ran on the main thread.
+- `AaVirtualDisplayAdapter.onDestroy()` had 7 unguarded steps; the first failure
+  skipped the rest (display left half-released) and nothing was logged to disk.
+- `ShellManagerService.destroyVirtualDisplayAfter()` (root shell) was called
+  synchronously and can block.
+- `removeMirror()` could not match its map key (SurfaceControl has no equals
+  override) so entries leaked and got released again in onDestroy.
+
+Changes:
+- Teardown moved off the main thread (`runIO`), every step wrapped individually.
+- Root shell command now runs on its own coroutine.
+- `removeMirror()` matches the map entry by identity, and releases are guarded.
+- `close()` in DisplayWindow guarded step by step.
+- New `logDisk()` helper writes to `/data/local/tmp/aad_exit.log` so the crash
+  path survives the logcat wipe on restart.
+- versionCode 3005, versionName 0.26#16.7+beta-fix2.

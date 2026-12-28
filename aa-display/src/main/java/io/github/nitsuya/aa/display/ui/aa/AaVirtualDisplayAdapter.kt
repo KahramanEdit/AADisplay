@@ -27,6 +27,8 @@ import io.github.nitsuya.aa.display.service.ShellManagerService
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.service.IShellManager
 import io.github.nitsuya.aa.display.xposed.CoreManagerService
+import io.github.nitsuya.aa.display.xposed.logDisk
+import io.github.nitsuya.template.bases.runIO
 import io.github.nitsuya.aa.display.xposed.TipUtil
 import io.github.nitsuya.aa.display.xposed.log
 import io.github.nitsuya.aa.display.xposed.util.Instances
@@ -179,25 +181,60 @@ class AaVirtualDisplayAdapter(
     }
 
     fun onDestroy() {
-        tryOrNull { Instances.iActivityTaskManager.unregisterTaskStackListener(mTaskStackListener) }
-        tryOrNull {
-            Instances.iActivityTaskManager.apply {
-                getAllRootTaskInfosOnDisplay(mDisplayId).forEach{ task ->
+        // fix2: her adım ayrı korunuyor. Önceden ilk hata sonraki adımları atlatıyor
+        // (yani display release edilmeden yarım kalıyordu) ve hiçbiri diske loglanmıyordu.
+        logDisk(TAG, "onDestroy begin displayId=$mDisplayId")
+        try {
+            Instances.iActivityTaskManager.unregisterTaskStackListener(mTaskStackListener)
+            logDisk(TAG, "onDestroy: listener unregistered")
+        } catch (t: Throwable) { logDisk(TAG, "onDestroy: unregisterTaskStackListener error", t) }
+
+        try {
+            Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(mDisplayId).forEach { task ->
+                try {
                     removeTask(task.taskId)
                     task.topActivity?.packageName.let { pkgName ->
-                        Instances.activityManagerHidden.forceStopPackageAsUser(pkgName, task.getObjectAs("userId", Int::class.javaPrimitiveType) as Int)
+                        Instances.activityManagerHidden.forceStopPackageAsUser(
+                            pkgName, task.getObjectAs("userId", Int::class.javaPrimitiveType) as Int
+                        )
                     }
-                }
+                } catch (t: Throwable) { logDisk(TAG, "onDestroy: task ${task.taskId} error", t) }
             }
-        }
-        tryOrNull { CoreManagerService.systemContext.unbindService(mServiceConnection) }
-        mSurfaceControls.values.forEach { it.release() }
-        mSurfaceControls.clear()
-        tryOrNull { mDisplayWindowManager.removeView(mForceView) }
-        mVirtualDisplay.release()
+            logDisk(TAG, "onDestroy: tasks cleaned")
+        } catch (t: Throwable) { logDisk(TAG, "onDestroy: getAllRootTaskInfosOnDisplay error", t) }
+
+        try { CoreManagerService.systemContext.unbindService(mServiceConnection) } catch (t: Throwable) { logDisk(TAG, "onDestroy: unbindService error", t) }
+
+        try {
+            val snapshot = mSurfaceControls.values.toList()
+            logDisk(TAG, "onDestroy: releasing ${snapshot.size} mirror surface(s)")
+            mSurfaceControls.clear()
+            snapshot.forEach { sc ->
+                try { sc.release() } catch (t: Throwable) { logDisk(TAG, "onDestroy: surface release error", t) }
+            }
+        } catch (t: Throwable) { logDisk(TAG, "onDestroy: mirrors error", t) }
+
+        try { mDisplayWindowManager.removeView(mForceView) } catch (t: Throwable) { logDisk(TAG, "onDestroy: removeView error", t) }
+
+        try {
+            mVirtualDisplay.release()
+            logDisk(TAG, "onDestroy: virtual display released")
+        } catch (t: Throwable) { logDisk(TAG, "onDestroy: virtual display release error", t) }
+
         mDisplayId = Display.INVALID_DISPLAY
         mDensityDpi = 0
-        mShellManager?.destroyVirtualDisplayAfter()
+
+        // fix2: root kabuk komutu bloklayıcı olabilir (Shell.getShell() bekler) -> ayrı thread
+        val shell = mShellManager
+        if (shell != null) {
+            runIO {
+                try {
+                    shell.destroyVirtualDisplayAfter()
+                    logDisk(TAG, "onDestroy: destroyVirtualDisplayAfter done")
+                } catch (t: Throwable) { logDisk(TAG, "onDestroy: destroyVirtualDisplayAfter error", t) }
+            }
+        }
+        logDisk(TAG, "onDestroy end")
     }
 
     fun onTouch(event: MotionEvent) = injectInputEvent(event)
@@ -245,12 +282,20 @@ class AaVirtualDisplayAdapter(
     }
 
     fun removeMirror(surfaceControl: SurfaceControl){
-        mSurfaceControls.remove(surfaceControl)?.also {sc ->
+        // fix2: SurfaceControl equals override etmiyor; farklı sarmalayıcı örnekle
+        // map.remove(key) eşleşmiyor ve giriş map'te kalıp sonra tekrar release ediliyordu.
+        val entry = mSurfaceControls.entries.firstOrNull { it.key === surfaceControl }
+            ?: mSurfaceControls.entries.firstOrNull { it.key == surfaceControl }
+            ?: return
+        val sc = mSurfaceControls.remove(entry.key) ?: return
+        try {
             mTransaction.apply {
                 invokeMethod("remove", args(sc), argTypes(SurfaceControl::class.java))
             }.apply()
-            sc.release()
+        } catch (t: Throwable) {
+            logDisk(TAG, "removeMirror transaction error", t)
         }
+        try { sc.release() } catch (t: Throwable) { logDisk(TAG, "removeMirror release error", t) }
     }
 
     fun getRecentTask(): RecentTask {

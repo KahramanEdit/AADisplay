@@ -15,6 +15,7 @@ import androidx.core.view.allViews
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.github.kyuubiran.ezxhelper.utils.tryOrNull
+import io.github.nitsuya.aa.display.xposed.logDisk
 import io.github.nitsuya.aa.display.BuildConfig
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.WindowControllerBinding
@@ -512,9 +513,10 @@ class DisplayWindow(
     }
 
     private fun close() {
-        mChangeAlphaCountDownTimer.cancel()
-        hideMirror()
-        hideController()
+        // fix2: her adım korunuyor; çıkışta main thread'de atılan hata system_server'ı düşürmesin
+        try { mChangeAlphaCountDownTimer.cancel() } catch (t: Throwable) { logDisk(TAG, "close: timer cancel error", t) }
+        try { hideMirror() } catch (t: Throwable) { logDisk(TAG, "close: hideMirror error", t) }
+        try { hideController() } catch (t: Throwable) { logDisk(TAG, "close: hideController error", t) }
     }
 
     private fun getStatusBarHeight(): Int {

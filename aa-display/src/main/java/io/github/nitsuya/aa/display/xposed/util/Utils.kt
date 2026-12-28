@@ -12,3 +12,20 @@ fun log(tag: String, message: String, t: Throwable?) {
         XposedBridge.log(t)
     }
 }
+// fix2: system_server çöküşlerinde logcat kaybolur -> kritik adımları diske yaz.
+// (/data/local/tmp dünyaca yazılabilir; root gerekmez, reboot'ta silinmez)
+private val DISK_LOG = java.io.File("/data/local/tmp/aad_exit.log")
+
+fun logDisk(tag: String, message: String) {
+    log(tag, message)
+    try {
+        DISK_LOG.appendText("${java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())} [$tag] $message\n")
+    } catch (t: Throwable) { }
+}
+
+fun logDisk(tag: String, message: String, t: Throwable?) {
+    log(tag, message, t)
+    try {
+        DISK_LOG.appendText("${java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())} [$tag] $message: $t\n")
+    } catch (tt: Throwable) { }
+}

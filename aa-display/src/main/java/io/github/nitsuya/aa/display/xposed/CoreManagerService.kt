@@ -13,6 +13,7 @@ import io.github.nitsuya.aa.display.ui.aa.AaVirtualDisplayAdapter
 import io.github.nitsuya.aa.display.ui.window.DisplayWindow
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.xposed.util.Instances
+import io.github.nitsuya.aa.display.xposed.logDisk
 import io.github.nitsuya.template.bases.runIO
 import io.github.nitsuya.template.bases.runMain
 import io.github.qauxv.ui.CommonContextWrapper
@@ -161,12 +162,37 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     }
 
     override fun onDestroyDisplay(){
-        runMain {
-            mDisplayWindow?.onDestroy {
-                mAaVirtualDisplayAdapter?.onDestroy()
-                mDisplayWindow = null
-                mAaVirtualDisplayAdapter = null
+        // fix2: temizlik main thread'de çalışıyordu; system_server'ın ana thread'inde
+        // yapılan native/release çağrıları ANR veya anlık çökme yapıyordu -> IO'ya al.
+        runIO {
+            logDisk(TAG, "onDestroyDisplay begin")
+            try {
+                val win = mDisplayWindow
+                if (win == null) {
+                    logDisk(TAG, "onDestroyDisplay: mDisplayWindow null, destroy adapter directly")
+                    safeDestroyAdapter()
+                    return@runIO
+                }
+                win.onDestroy {
+                    // click handler main thread'de çalışır -> temizliği IO'ya taşı
+                    runIO { safeDestroyAdapter() }
+                }
+            } catch (t: Throwable) {
+                logDisk(TAG, "onDestroyDisplay error", t)
             }
+        }
+    }
+
+    private suspend fun safeDestroyAdapter() {
+        try {
+            logDisk(TAG, "onDestroyDisplay: destroying adapter")
+            mAaVirtualDisplayAdapter?.onDestroy()
+        } catch (t: Throwable) {
+            logDisk(TAG, "onDestroyDisplay: adapter destroy error", t)
+        } finally {
+            mDisplayWindow = null
+            mAaVirtualDisplayAdapter = null
+            logDisk(TAG, "onDestroyDisplay end")
         }
     }
 

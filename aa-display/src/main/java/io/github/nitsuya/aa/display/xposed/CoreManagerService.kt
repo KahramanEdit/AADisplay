@@ -3,6 +3,7 @@ package io.github.nitsuya.aa.display.xposed
 import android.annotation.SuppressLint
 import android.app.*
 import android.content.*
+import android.hardware.display.DisplayManager
 import android.os.*
 import android.view.*
 import com.github.kyuubiran.ezxhelper.utils.*
@@ -67,6 +68,7 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
 
             TipUtil.init(systemContext, "[AADisplay] ")
             Instances.init(systemContext)
+            registerCarDisplayWatcher()
 
 //            runIO {
 //                try{
@@ -105,6 +107,40 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
 //                    log(TAG, "AA初始化异常", e)
 //                }
 //            }
+        }
+
+        // AA bağlantısı kesilince uygulama süreci ölüp yeniden doğuyor; AaDisplayActivity'nin
+        // onDestroy'u hiç çalışmıyor -> onDestroyDisplay çağrılmıyor -> çıkış tuşu gelmiyordu.
+        // system_server'da DisplayListener: AA projeksiyon ekranı kalkınca onDestroyDisplay'i
+        // tetikle (DisplayWindow.onDestroy -> geri sayım + Exit tuşu görünür).
+        private var displayNames = java.util.concurrent.ConcurrentHashMap<Int, String>()
+        private var displayWatcherRegistered = false
+
+        private fun registerCarDisplayWatcher() {
+            if (displayWatcherRegistered) return
+            displayWatcherRegistered = true
+            try {
+                val dm = systemContext.getSystemService(DisplayManager::class.java) ?: return
+                for (d in dm.displays) { displayNames[d.displayId] = d.name ?: "" }
+                dm.registerDisplayListener(object : DisplayManager.DisplayListener {
+                    override fun onDisplayAdded(displayId: Int) {
+                        displayNames[displayId] = dm.getDisplay(displayId)?.name ?: ""
+                    }
+                    override fun onDisplayRemoved(displayId: Int) {
+                        val name = displayNames.remove(displayId) ?: ""
+                        val isCarDisplay = name.contains("CarVirtual", true) || name.contains("Projection", true) || name.contains("Android Auto", true)
+                        log(TAG, "display removed id=$displayId name=$name isCar=$isCarDisplay")
+                        if (isCarDisplay) {
+                            logDisk(TAG, "car display removed ($name) -> onDestroyDisplay")
+                            try { Companion.instance.onDestroyDisplay() } catch (t: Throwable) { log(TAG, "car display onDestroyDisplay err", t) }
+                        }
+                    }
+                    override fun onDisplayChanged(displayId: Int) {}
+                }, Handler(Looper.getMainLooper()))
+                log(TAG, "car display watcher registered")
+            } catch (t: Throwable) {
+                log(TAG, "car display watcher register err", t)
+            }
         }
 
         fun getDisplayId(): Int{

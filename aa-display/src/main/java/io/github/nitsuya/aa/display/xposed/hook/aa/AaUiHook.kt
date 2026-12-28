@@ -479,6 +479,7 @@ object AaUiHook: AaHook() {
                     val h = android.os.Handler(android.os.Looper.getMainLooper())
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 600)
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 1500)
+                    h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 3000)
                 } catch (t: Throwable) { log(tagName, "rainZero install err", t) }
                 return@hookAfter
             }
@@ -958,46 +959,52 @@ object AaUiHook: AaHook() {
     // Siyah şerit (ana AA layout'undaki rail_spacer + rail View) -> 0.
     // Sadece inflate anında bir kez sıfırlamak yetmiyor: AA sonradan tekrar genişlik
     // verebiliyor. GlobalLayoutListener her layout'ta kontrol edip geri 0'a çekiyor.
+    // Tam ekran: rail_spacer GENİŞLİĞİNE DOKUNMA (3 px yapınca AA facet bar penceresini de
+    // 3 px yapıyor -> panel kullanılamaz hale geliyordu; 0 yapınca "Virtual display width
+    // must be positive" crash'i). Onun yerine stable_content_area içindeki içerik
+    // view'larını parent-start'a bağlıyoruz (rail alanının ALTINA yayılıyor) ve rail'in
+    // siyah arka planını transparan yapıyoruz. Panel 114 px'lik kendi penceresinde kalır.
     private fun installRailZeroer(root: View, logIt: Boolean = true) {
         try {
             val pkg = root.context.packageName
-            val spId = root.resources.getIdentifier("rail_spacer", "id", pkg)
-            val railId = root.resources.getIdentifier("rail", "id", pkg)
-            val dimId = root.resources.getIdentifier("coolwalk_vertical_rail_width", "dimen", pkg)
-            val sp: View? = if (spId != 0) root.findViewById(spId) else null
+            val res = root.resources
+            val spacerId = res.getIdentifier("rail_spacer", "id", pkg)
+            val railId = res.getIdentifier("rail", "id", pkg)
+            val scaId = res.getIdentifier("stable_content_area", "id", pkg)
             val railV: View? = if (railId != 0) root.findViewById(railId) else null
-            if (origRailWidthPx == 0 && dimId != 0) {
-                origRailWidthPx = try { root.resources.getDimensionPixelSize(dimId) } catch (t: Throwable) { 0 }
-            }
-            if (sp != null) railSpacerRef = java.lang.ref.WeakReference(sp)
-            if (railV != null) railViewRef = java.lang.ref.WeakReference(railV)
-            if (logIt) log(tagName, "railZeroer: spacer=$sp rail=$railV origRailW=$origRailWidthPx")
 
-            applyRailWidth("install")
-            if (logIt) root.viewTreeObserver.addOnGlobalLayoutListener { applyRailWidth("layout") }
+            // siyah rail arka planını gizle
+            try { railV?.setBackgroundColor(android.graphics.Color.TRANSPARENT) } catch (t: Throwable) {}
+
+            val sca = if (scaId != 0) root.findViewById<View>(scaId) as? androidx.constraintlayout.widget.ConstraintLayout else null
+            if (sca == null) { if (logIt) log(tagName, "fullscreen: stable_content_area yok"); return }
+
+            val cs = androidx.constraintlayout.widget.ConstraintSet()
+            cs.clone(sca)
+            var n = 0
+            for (i in 0 until sca.childCount) {
+                val c = sca.getChildAt(i)
+                val lp = c.layoutParams as? androidx.constraintlayout.widget.ConstraintLayout.LayoutParams ?: continue
+                val constrainedToSpacer = lp.leftToRight == spacerId || lp.startToEnd == spacerId ||
+                        lp.rightToLeft == spacerId || lp.endToStart == spacerId
+                if (constrainedToSpacer) {
+                    cs.connect(c.id, androidx.constraintlayout.widget.ConstraintSet.START,
+                        androidx.constraintlayout.widget.ConstraintSet.PARENT_ID,
+                        androidx.constraintlayout.widget.ConstraintSet.START, 0)
+                    cs.connect(c.id, androidx.constraintlayout.widget.ConstraintSet.LEFT,
+                        androidx.constraintlayout.widget.ConstraintSet.PARENT_ID,
+                        androidx.constraintlayout.widget.ConstraintSet.LEFT, 0)
+                    n++
+                }
+            }
+            cs.applyTo(sca)
+            if (logIt) log(tagName, "fullscreen: $n view(s) parent-start'a alindi (rail=114 korunuyor)")
         } catch (t: Throwable) {
             log(tagName, "installRailZeroer error", t)
         }
     }
 
-    // Panel gizli: ray 3 px (siyah ince şerit, çekme alanı) -> içerik tam ekran, AA çökmez.
-    // Panel açık : ray eski genişliğinde -> panel normal görünür.
-    private fun applyRailWidth(tag: String) {
-        try {
-            val sp = railSpacerRef?.get()
-            val rv = railViewRef?.get()
-            val target = if (panelVisible) (if (origRailWidthPx > 0) origRailWidthPx else 114) else 3
-            if (sp != null && sp.layoutParams.width != target) {
-                sp.layoutParams.width = target; sp.requestLayout()
-                log(tagName, "railWidth -> $target ($tag)")
-            }
-            val railTarget = if (panelVisible) 0 else 3
-            if (rv != null && rv.layoutParams.width != railTarget) {
-                rv.layoutParams.width = railTarget; rv.requestLayout()
-                log(tagName, "railViewWidth -> $railTarget ($tag)")
-            }
-        } catch (t: Throwable) { log(tagName, "applyRailWidth err", t) }
-    }
+    private fun applyRailWidth(tag: String) { /* no-op: rail genişliği artık değiştirilmiyor */ }
 
     // AA'nın uygulama listesi tıklaması: CarUiEntry.startCarActivity(Intent).
     // Constructor'ı hook'layıp örneği saklıyoruz; auto-open doğrudan onu çağıracak.

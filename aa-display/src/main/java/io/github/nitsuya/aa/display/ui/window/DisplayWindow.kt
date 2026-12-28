@@ -385,8 +385,11 @@ class DisplayWindow(
             onDestroySucceed()
             return
         }
+        // Panel görünür değilse (mirror modu vb.) burada görünür yap ki Exit tuşu görünsün
+        try { showController() } catch (t: Throwable) { logDisk(TAG, "onDestroy showController err", t) }
         mControllerBinding?.apply {
             ibDisconnectType.visibility = View.GONE
+            ibExitDisplay.visibility = View.VISIBLE   // çıkış tuşu doğrudan görünsün
             ibExitDisplay.setOnClickListener {
                 close()
                 onDestroySucceed()
@@ -401,7 +404,7 @@ class DisplayWindow(
                         delay(1000)
                     }
                 }.onStart {
-                    ibExitDisplay.visibility = View.GONE
+                    ibExitDisplay.visibility = View.VISIBLE
                     tvDestroyTime.visibility = View.VISIBLE
                 }.onEach {
                     if(mControllerStatus){

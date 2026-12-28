@@ -436,7 +436,37 @@ object AaUiHook: AaHook() {
             && parameterTypes[1] == ViewGroup::class.java // root
             && parameterTypes[2] == Boolean::class.javaPrimitiveType // attachToRoot
         }.hookAfter { param ->
-            if (param.args[0] as Int !in resLayoutFacetBarIds) {
+            val inflateId = param.args[0] as Int
+            // Auto-Hide Panel: ana AA layout'unda rail_spacer (Space) + rail (View) şeridini
+            // sıfırla -> içerik solda tam ekran (siyah şerit kalmaz). Panel ayrı pencerede
+            // üstte acilir; gizliyken alpha 0.
+            if (AADisplayConfig.AutoHidePanel.get(config) &&
+                (inflateId == resLayoutLeftResourceId || inflateId == resLayoutRightResourceId ||
+                 inflateId == resLayoutLeftCieloResourceId || inflateId == resLayoutRightCieloResourceId)) {
+                try {
+                    val root = param.result as? ViewGroup
+                    if (root != null) {
+                        val pkg = root.context.packageName
+                        val res = root.resources
+                        val spacerId = res.getIdentifier("rail_spacer", "id", pkg)
+                        val railId2 = res.getIdentifier("rail", "id", pkg)
+                        if (spacerId != 0) {
+                            root.findViewById<View>(spacerId)?.let {
+                                it.layoutParams.width = 0; it.requestLayout()
+                                log(tagName, "AaUiHook: main rail_spacer zeroed (layout=$inflateId)")
+                            }
+                        }
+                        if (railId2 != 0) {
+                            root.findViewById<View>(railId2)?.let {
+                                it.layoutParams.width = 0; it.requestLayout()
+                                log(tagName, "AaUiHook: main rail zeroed (layout=$inflateId)")
+                            }
+                        }
+                    }
+                } catch (t: Throwable) { log(tagName, "AaUiHook: main rail zero error", t) }
+                return@hookAfter
+            }
+            if (inflateId !in resLayoutFacetBarIds) {
                 return@hookAfter
             }
             log(tagName, "AaUiHook: facet bar inflate hit id=${param.args[0]}, injecting aa_facet_bar")
@@ -684,25 +714,45 @@ object AaUiHook: AaHook() {
 
             // AA 18.2: uygulama listesine tıklamakla aynı yol -> CarFirstPartyManager.startCarActivity.
             // (GhostActivity sadece boş bir yer tutucu açıyor, servisi AA bağlamıyor.)
+            val connected = java.util.concurrent.atomic.AtomicBoolean(false)
             try {
+                val handler = android.os.Handler(android.os.Looper.getMainLooper())
                 Car.createCar(ctx, object : CarConnectionCallback() {
                     override fun onConnected(car: Car) {
+                        connected.set(true)
                         try {
                             val mgr = car.getGmsCarFirstPartyManager()
-                            logDisk(tagName, "AaUiHook: autoStart CarFirstPartyManager=$mgr")
+                            log(tagName, "AaUiHook: autoStart CarFirstPartyManager=$mgr")
                             mgr?.startCarAaDisplay()
-                            logDisk(tagName, "AaUiHook: autoStart startCarActivity invoked")
+                            log(tagName, "AaUiHook: autoStart startCarActivity invoked")
                         } catch (t: Throwable) {
                             log(tagName, "AaUiHook: autoStart CarFirstParty error", t)
                         }
                     }
                     override fun onDisconnected(car: Car) {}
-                })
+                }, handler)
+                log(tagName, "AaUiHook: autoStart createCar returned, waiting callback")
+                // 2.5 sn içinde onConnected gelmezse sessizce takılma -> ghost yedeği
+                handler.postDelayed({
+                    if (!connected.get()) {
+                        log(tagName, "AaUiHook: autoStart createCar callback timeout -> ghost fallback")
+                        try { startGhostAaDisplay(ctx, svcComponent) } catch (t: Throwable) {
+                            log(tagName, "AaUiHook: ghost fallback error", t)
+                        }
+                    }
+                }, 2500)
                 return
             } catch (t: Throwable) {
                 log(tagName, "AaUiHook: autoStart Car.createCar failed, fallback ghost", t)
             }
 
+            startGhostAaDisplay(ctx, svcComponent)
+        } catch (e: Throwable) {
+            log(tagName, "AaUiHook: ghost start failed", e)
+        }
+    }
+
+    private fun startGhostAaDisplay(ctx: android.content.Context, svcComponent: ComponentName) {
             val ghost = ComponentName(ctx.packageName, "com.google.android.apps.auto.client.activity.ghost.GhostActivity")
             val intent = Intent().apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
@@ -716,9 +766,6 @@ object AaUiHook: AaHook() {
             val options = if (displayId != null) ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle() else null
             if (options != null) ctx.startActivity(intent, options) else ctx.startActivity(intent)
             log(tagName, "AaUiHook: ghost start invoked displayId=$displayId")
-        } catch (e: Throwable) {
-            log(tagName, "AaUiHook: ghost start failed", e)
-        }
     }
 
     // AA projeksiyon display'ini bul: default display ve kendi sanal ekranımız ("AADisplay-*") hariç,
@@ -781,8 +828,7 @@ object AaUiHook: AaHook() {
 
                     var hideRunnable: Runnable? = null
                     fun hide() {
-                        bar.animate().translationX(-w.toFloat()).alpha(0f).setDuration(200)
-                            .withEndAction { setRailWidth(0) }.start()
+                        bar.animate().translationX(-w.toFloat()).alpha(0f).setDuration(200).start()
                     }
                     fun scheduleHide() {
                         hideRunnable?.let { bar.removeCallbacks(it) }
@@ -791,7 +837,6 @@ object AaUiHook: AaHook() {
                         bar.postDelayed(r, hideDelayMs)
                     }
                     fun show() {
-                        setRailWidth(w)
                         bar.animate().translationX(0f).alpha(1f).setDuration(200).start()
                         scheduleHide()
                     }

@@ -948,6 +948,37 @@ object AaUiHook: AaHook() {
                         }
                     } catch (t: Throwable) { log(tagName, "autoHide: main strip error", t) }
 
+                    // YÜZEN YUVARLAK BUTON: bar penceresinin root'una eklenir (bar kaydırılsa da
+                    // yerinde kalır). Tıklayınca panel (bar) gelir; 6 sn sonra hide() tekrar kapatır.
+                    try {
+                        val btnPx = (46 * density).toInt()
+                        val rctx = root.context
+                        val btn = android.widget.ImageView(rctx).apply {
+                            try {
+                                val resMod = rctx.createPackageContext(BuildConfig.APPLICATION_ID, 0).resources
+                                setImageDrawable(resMod.getDrawable(R.drawable.ic_fullscreen_24, null))
+                                setColorFilter(0xFFFFFFFF.toInt())
+                            } catch (t: Throwable) {}
+                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                            val pad = (btnPx * 0.25f).toInt()
+                            setPadding(pad, pad, pad, pad)
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                shape = android.graphics.drawable.GradientDrawable.OVAL
+                                setColor(0xCC202020.toInt())
+                                setStroke((1.5f * density).toInt(), 0x66FFFFFF)
+                            }
+                            setOnClickListener {
+                                try { show() } catch (t: Throwable) {}
+                            }
+                        }
+                        val blp = android.widget.FrameLayout.LayoutParams(btnPx, btnPx)
+                        blp.gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                        root.addView(btn, blp)
+                        log(tagName, "floatingBtn: added to facetbar root ($btnPx px)")
+                    } catch (t: Throwable) {
+                        log(tagName, "floatingBtn: add error", t)
+                    }
+
                     log(tagName, "autoHide: installed (w=$w edge=${edgePx}px)")
                 } catch (t: Throwable) {
                     log(tagName, "autoHide: install error", t)

@@ -1017,15 +1017,19 @@ object AaUiHook: AaHook() {
                 orientation = android.widget.LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
             }
-            val handle = View(wc).apply { setBackgroundColor(android.graphics.Color.TRANSPARENT) }
-            root.addView(handle, android.widget.LinearLayout.LayoutParams(handleW, ViewGroup.LayoutParams.MATCH_PARENT))
-
+            // SIRA ÖNEMLİ: [panel 56dp][handle 22dp], pencere x = -panelW.
+            // Böylece gizliyken ekranda sadece handle (0..22dp) görünür, panel dışarıda kalır.
+            // (Önce handle öndeydi: x=-56 olunca handle tamamen ekran dışında kalıyor,
+            //  görünen 22dp panelin dilimi oluyordu -> çekme de çalışmıyordu.)
             val panel = android.widget.LinearLayout(wc).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 setBackgroundColor(0xCC101010.toInt())
             }
             root.addView(panel, android.widget.LinearLayout.LayoutParams(panelW, ViewGroup.LayoutParams.MATCH_PARENT))
+
+            val handle = View(wc).apply { setBackgroundColor(android.graphics.Color.TRANSPARENT) }
+            root.addView(handle, android.widget.LinearLayout.LayoutParams(handleW, ViewGroup.LayoutParams.MATCH_PARENT))
 
             fun addBtn(resId: Int, keyCode: Int) {
                 val b = android.widget.ImageButton(wc)
@@ -1116,16 +1120,37 @@ object AaUiHook: AaHook() {
             if (logIt) log(tagName, "railSlim: spacer=$sp rail=$rv")
 
             val SLIVER = 3
+            // Siyah rail arka planını transparan yap (3px'lik şerit artık görünmesin)
+            try { rv?.setBackgroundColor(android.graphics.Color.TRANSPARENT); rv?.alpha = 0f } catch (t: Throwable) {}
+
+            // İçerik view'larını 3px sola kaydır -> rail_spacer'ın bıraktığı 3px boşluğu
+            // içerik kapatır, tam ekran olur. (0 genişlik AA'yı çökerttiği için bu yöntem.)
+            val contentNames = arrayOf(
+                "map", "map_compat", "dashboard_content", "activity",
+                "notification_center", "demand",
+                "assistant_immersive_partial_content", "assistant_immersive_fullscreen"
+            )
+            val contentViews = contentNames.mapNotNull { n ->
+                val id = res.getIdentifier(n, "id", pkg)
+                if (id != 0) root.findViewById<View>(id) else null
+            }
+
             fun slim(tag: String) {
                 try {
                     if (sp != null && sp.layoutParams.width != SLIVER) { sp.layoutParams.width = SLIVER; sp.requestLayout() }
                     if (rv != null && rv.layoutParams.width != SLIVER) { rv.layoutParams.width = SLIVER; rv.requestLayout() }
+                    var moved = 0
+                    for (v in contentViews) {
+                        if (v.translationX != -SLIVER.toFloat()) { v.translationX = -SLIVER.toFloat(); moved++ }
+                    }
+                    if (logIt) log(tagName, "railSlim($tag): spacer=%s, contentShifted=%d".format(sp?.width, moved))
                 } catch (t: Throwable) { log(tagName, "railSlim err", t) }
             }
             slim("inflate")
             root.viewTreeObserver.addOnGlobalLayoutListener {
                 val w = if (sp != null) sp.width else rv?.width ?: 0
-                if (w > SLIVER) slim("layout")
+                val shifted = contentViews.firstOrNull { it.translationX != -SLIVER.toFloat() } != null
+                if (w > SLIVER || shifted) slim("layout")
             }
         } catch (t: Throwable) { log(tagName, "installRailZeroer error", t) }
     }

@@ -226,6 +226,7 @@ object AaUiHook: AaHook() {
         hookLayout()
         hookFacetBar(config)
         hookRadius(config)
+        overlayConfig = config
         hookAutoStart(config)
         hookCarUiEntry()
     }
@@ -480,10 +481,22 @@ object AaUiHook: AaHook() {
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 600)
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 1500)
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 3000)
+                    try { installOverlayPanel(r.context) } catch (t: Throwable) { log(tagName, "overlayPanel err", t) }
                 } catch (t: Throwable) { log(tagName, "rainZero install err", t) }
                 return@hookAfter
             }
             if (inflateId !in resLayoutFacetBarIds) {
+                return@hookAfter
+            }
+            // Auto-Hide Panel açıkken AA'nın facet bar'ına artık dokunmuyoruz (rail 3 px
+            // olduğu için zaten görünmez). Panel KENDİ WindowManager penceresinde (overlay).
+            if (AADisplayConfig.AutoHidePanel.get(config)) {
+                val ctxF = (param.thisObject as LayoutInflater).context
+                try { installOverlayPanel(ctxF) } catch (t: Throwable) { log(tagName, "overlayPanel err", t) }
+                if (autoOpen) {
+                    runMain { delay(1000); startAaDisplay() }
+                }
+                log(tagName, "AaUiHook: facet bar skip (overlay panel mode)")
                 return@hookAfter
             }
             log(tagName, "AaUiHook: facet bar inflate hit id=${param.args[0]}, injecting aa_facet_bar")
@@ -959,49 +972,162 @@ object AaUiHook: AaHook() {
     // Siyah şerit (ana AA layout'undaki rail_spacer + rail View) -> 0.
     // Sadece inflate anında bir kez sıfırlamak yetmiyor: AA sonradan tekrar genişlik
     // verebiliyor. GlobalLayoutListener her layout'ta kontrol edip geri 0'a çekiyor.
-    // Tam ekran: rail_spacer GENİŞLİĞİNE DOKUNMA (3 px yapınca AA facet bar penceresini de
-    // 3 px yapıyor -> panel kullanılamaz hale geliyordu; 0 yapınca "Virtual display width
-    // must be positive" crash'i). Onun yerine stable_content_area içindeki içerik
-    // view'larını parent-start'a bağlıyoruz (rail alanının ALTINA yayılıyor) ve rail'in
-    // siyah arka planını transparan yapıyoruz. Panel 114 px'lik kendi penceresinde kalır.
+    // ---------------------------------------------------------------------
+    // AYRİ PENCERE PANELİ (overlay): AA facet bar'ından bağımsız kendi
+    // WindowManager penceresinde, AA display'i (CarVirtualDeviceActivityVD)
+    // üzerinde. Solda 22dp görünmez tutamaç; içeri çekince 56dp panel açılır,
+    // 6 sn sonra kapanır. AA facet bar'ı 3 px'e inse bile panel normal kalır.
+    // ---------------------------------------------------------------------
+    private var overlayPanelAdded = false
+    private var overlayWm: android.view.WindowManager? = null
+    private var overlayParams: android.view.WindowManager.LayoutParams? = null
+    private var overlayRoot: View? = null
+    private var overlayPanelWidth = 0
+    private var overlayDisplayId = -1
+    private var overlayConfig: SharedPreferences? = null
+    private val overlayHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var overlayHideRunnable: Runnable? = null
+
+    private fun installOverlayPanel(ctx: android.content.Context) {
+        try {
+            val cfg = overlayConfig ?: return
+            if (!AADisplayConfig.AutoHidePanel.get(cfg)) return
+            val dm = ctx.getSystemService(DisplayManager::class.java) ?: return
+            val display = dm.displays.firstOrNull { (it.name ?: "").contains("CarVirtual", true) } ?: return
+            if (overlayPanelAdded && display.displayId == overlayDisplayId) return
+
+            if (overlayPanelAdded && overlayRoot != null) {
+                try { overlayWm?.removeView(overlayRoot) } catch (t: Throwable) {}
+                overlayPanelAdded = false
+            }
+
+            val dc = ctx.createDisplayContext(display)
+            val wc = dc.createWindowContext(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+            val wm = wc.getSystemService(android.view.WindowManager::class.java) ?: return
+            val density = dc.resources.displayMetrics.density
+            val handleW = (22 * density).toInt()
+            val panelW = (56 * density).toInt()
+            val btnH = (52 * density).toInt()
+            overlayPanelWidth = panelW
+
+            val modCtx = try { ctx.createPackageContext(BuildConfig.APPLICATION_ID, 0) } catch (t: Throwable) { ctx }
+            val res = modCtx.resources
+
+            val root = android.widget.LinearLayout(wc).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            val handle = View(wc).apply { setBackgroundColor(android.graphics.Color.TRANSPARENT) }
+            root.addView(handle, android.widget.LinearLayout.LayoutParams(handleW, ViewGroup.LayoutParams.MATCH_PARENT))
+
+            val panel = android.widget.LinearLayout(wc).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setBackgroundColor(0xCC101010.toInt())
+            }
+            root.addView(panel, android.widget.LinearLayout.LayoutParams(panelW, ViewGroup.LayoutParams.MATCH_PARENT))
+
+            fun addBtn(resId: Int, keyCode: Int) {
+                val b = android.widget.ImageButton(wc)
+                try { b.setImageDrawable(res.getDrawable(resId, null)); b.setColorFilter(0xFFFFFFFF.toInt()) } catch (t: Throwable) {}
+                b.setBackgroundColor(0)
+                b.layoutParams = android.widget.LinearLayout.LayoutParams(panelW, btnH)
+                b.setOnClickListener {
+                    try {
+                        wc.sendBroadcast(Intent(AABroadcastConst.ACTION_SCREEN_CONTROL).putExtra(AABroadcastConst.EXTRA_ACTION, keyCode))
+                    } catch (t: Throwable) { log(tagName, "overlayPanel broadcast err", t) }
+                    overlayScheduleHide()
+                }
+                panel.addView(b)
+            }
+            addBtn(R.drawable.ic_sysbar_home, android.view.KeyEvent.KEYCODE_HOME)
+            addBtn(R.drawable.ic_sysbar_recent, android.view.KeyEvent.KEYCODE_APP_SWITCH)
+            addBtn(R.drawable.ic_sysbar_back, android.view.KeyEvent.KEYCODE_BACK)
+
+            val lp = android.view.WindowManager.LayoutParams().apply {
+                type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                format = android.graphics.PixelFormat.TRANSLUCENT
+                flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                width = ViewGroup.LayoutParams.WRAP_CONTENT
+                height = ViewGroup.LayoutParams.MATCH_PARENT
+                x = -panelW
+            }
+
+            var downX = 0f
+            handle.setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> { downX = ev.rawX; true }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        if (ev.rawX - downX > handleW * 0.3f) overlayShow()
+                        true
+                    }
+                    else -> true
+                }
+            }
+            panel.setOnTouchListener { _, _ -> overlayScheduleHide(); false }
+
+            wm.addView(root, lp)
+            overlayWm = wm; overlayParams = lp; overlayRoot = root
+            overlayDisplayId = display.displayId
+            overlayPanelAdded = true
+            log(tagName, "overlayPanel: added displayId=${display.displayId} panelW=$panelW handleW=$handleW")
+        } catch (t: Throwable) {
+            log(tagName, "overlayPanel: add failed", t)
+        }
+    }
+
+    private fun overlayShow() {
+        try {
+            val lp = overlayParams ?: return
+            lp.x = 0
+            overlayWm?.updateViewLayout(overlayRoot, lp)
+            overlayScheduleHide()
+            log(tagName, "overlayPanel: shown")
+        } catch (t: Throwable) { log(tagName, "overlayShow err", t) }
+    }
+
+    private fun overlayHide() {
+        try {
+            val lp = overlayParams ?: return
+            lp.x = -overlayPanelWidth
+            overlayWm?.updateViewLayout(overlayRoot, lp)
+            log(tagName, "overlayPanel: hidden")
+        } catch (t: Throwable) { log(tagName, "overlayHide err", t) }
+    }
+
+    private fun overlayScheduleHide() {
+        overlayHideRunnable?.let { overlayHandler.removeCallbacks(it) }
+        val r = Runnable { overlayHide() }
+        overlayHideRunnable = r
+        overlayHandler.postDelayed(r, 6000L)
+    }
+
+    // Tam ekran: rail_spacer + rail view genişliği 3 px (AA çökmesin diye 0 değil; 3 px siyah
+    // ince şerit kalır). 0 yapmak "Virtual display width must be positive" crash'ine yol açıyor.
     private fun installRailZeroer(root: View, logIt: Boolean = true) {
         try {
             val pkg = root.context.packageName
             val res = root.resources
             val spacerId = res.getIdentifier("rail_spacer", "id", pkg)
             val railId = res.getIdentifier("rail", "id", pkg)
-            val scaId = res.getIdentifier("stable_content_area", "id", pkg)
-            val railV: View? = if (railId != 0) root.findViewById(railId) else null
+            val sp: View? = if (spacerId != 0) root.findViewById(spacerId) else null
+            val rv: View? = if (railId != 0) root.findViewById(railId) else null
+            if (logIt) log(tagName, "railSlim: spacer=$sp rail=$rv")
 
-            // siyah rail arka planını gizle
-            try { railV?.setBackgroundColor(android.graphics.Color.TRANSPARENT) } catch (t: Throwable) {}
-
-            val sca = if (scaId != 0) root.findViewById<View>(scaId) as? androidx.constraintlayout.widget.ConstraintLayout else null
-            if (sca == null) { if (logIt) log(tagName, "fullscreen: stable_content_area yok"); return }
-
-            val cs = androidx.constraintlayout.widget.ConstraintSet()
-            cs.clone(sca)
-            var n = 0
-            for (i in 0 until sca.childCount) {
-                val c = sca.getChildAt(i)
-                val lp = c.layoutParams as? androidx.constraintlayout.widget.ConstraintLayout.LayoutParams ?: continue
-                val constrainedToSpacer = lp.leftToRight == spacerId || lp.startToEnd == spacerId ||
-                        lp.rightToLeft == spacerId || lp.endToStart == spacerId
-                if (constrainedToSpacer) {
-                    cs.connect(c.id, androidx.constraintlayout.widget.ConstraintSet.START,
-                        androidx.constraintlayout.widget.ConstraintSet.PARENT_ID,
-                        androidx.constraintlayout.widget.ConstraintSet.START, 0)
-                    cs.connect(c.id, androidx.constraintlayout.widget.ConstraintSet.LEFT,
-                        androidx.constraintlayout.widget.ConstraintSet.PARENT_ID,
-                        androidx.constraintlayout.widget.ConstraintSet.LEFT, 0)
-                    n++
-                }
+            val SLIVER = 3
+            fun slim(tag: String) {
+                try {
+                    if (sp != null && sp.layoutParams.width != SLIVER) { sp.layoutParams.width = SLIVER; sp.requestLayout() }
+                    if (rv != null && rv.layoutParams.width != SLIVER) { rv.layoutParams.width = SLIVER; rv.requestLayout() }
+                } catch (t: Throwable) { log(tagName, "railSlim err", t) }
             }
-            cs.applyTo(sca)
-            if (logIt) log(tagName, "fullscreen: $n view(s) parent-start'a alindi (rail=114 korunuyor)")
-        } catch (t: Throwable) {
-            log(tagName, "installRailZeroer error", t)
-        }
+            slim("inflate")
+            root.viewTreeObserver.addOnGlobalLayoutListener {
+                val w = if (sp != null) sp.width else rv?.width ?: 0
+                if (w > SLIVER) slim("layout")
+            }
+        } catch (t: Throwable) { log(tagName, "installRailZeroer error", t) }
     }
 
     private fun applyRailWidth(tag: String) { /* no-op: rail genişliği artık değiştirilmiyor */ }

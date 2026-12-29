@@ -477,6 +477,7 @@ object AaUiHook: AaHook() {
                 try {
                     val r = param.result as View
                     installRailZeroer(r)
+                    try { installOverlayPanel(r.context) } catch (t: Throwable) { log(tagName, "overlayPanel err", t) }
                     val h = android.os.Handler(android.os.Looper.getMainLooper())
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 600)
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 1500)
@@ -968,9 +969,9 @@ object AaUiHook: AaHook() {
     // ---------------------------------------------------------------------
     private var overlayPanelAdded = false
     private var overlayWm: android.view.WindowManager? = null
-    private var overlayParams: android.view.WindowManager.LayoutParams? = null
     private var overlayRoot: View? = null
-    private var overlayPanelWidth = 0
+    private var overlayPanel: View? = null
+    private var overlayBtn: View? = null
     private var overlayDisplayId = -1
     private var overlayConfig: SharedPreferences? = null
     private val overlayHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -993,37 +994,38 @@ object AaUiHook: AaHook() {
             val wc = dc.createWindowContext(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
             val wm = wc.getSystemService(android.view.WindowManager::class.java) ?: return
             val density = dc.resources.displayMetrics.density
-            val handleW = (22 * density).toInt()
-            val panelW = (56 * density).toInt()
-            val btnH = (52 * density).toInt()
-            overlayPanelWidth = panelW
+            val btnPx = (46 * density).toInt()
+            val panelPx = (56 * density).toInt()
+            val btnH = (50 * density).toInt()
+            val gap = (8 * density).toInt()
 
             val modCtx = try { ctx.createPackageContext(BuildConfig.APPLICATION_ID, 0) } catch (t: Throwable) { ctx }
             val res = modCtx.resources
 
+            // Kök: dikey LinearLayout — [yüzen yuvarlak buton] + [panel (gizli)]
             val root = android.widget.LinearLayout(wc).apply {
-                orientation = android.widget.LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
             }
-            // SIRA ÖNEMLİ: [panel 56dp][handle 22dp], pencere x = -panelW.
-            // Böylece gizliyken ekranda sadece handle (0..22dp) görünür, panel dışarıda kalır.
-            // (Önce handle öndeydi: x=-56 olunca handle tamamen ekran dışında kalıyor,
-            //  görünen 22dp panelin dilimi oluyordu -> çekme de çalışmıyordu.)
+
+            // Panel (3 buton: home / recents / back) — başlangıçta GONE
             val panel = android.widget.LinearLayout(wc).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                setBackgroundColor(0xCC101010.toInt())
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                visibility = View.GONE
+                setPadding(gap / 2, gap / 2, gap / 2, gap / 2)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 16 * density
+                    setColor(0xDD101010.toInt())
+                }
             }
-            root.addView(panel, android.widget.LinearLayout.LayoutParams(panelW, ViewGroup.LayoutParams.MATCH_PARENT))
-
-            val handle = View(wc).apply { setBackgroundColor(android.graphics.Color.TRANSPARENT) }
-            root.addView(handle, android.widget.LinearLayout.LayoutParams(handleW, ViewGroup.LayoutParams.MATCH_PARENT))
 
             fun addBtn(resId: Int, keyCode: Int) {
                 val b = android.widget.ImageButton(wc)
                 try { b.setImageDrawable(res.getDrawable(resId, null)); b.setColorFilter(0xFFFFFFFF.toInt()) } catch (t: Throwable) {}
                 b.setBackgroundColor(0)
-                b.layoutParams = android.widget.LinearLayout.LayoutParams(panelW, btnH)
+                b.layoutParams = android.widget.LinearLayout.LayoutParams(panelPx, btnH)
                 b.setOnClickListener {
                     try {
                         wc.sendBroadcast(Intent(AABroadcastConst.ACTION_SCREEN_CONTROL).putExtra(AABroadcastConst.EXTRA_ACTION, keyCode))
@@ -1036,61 +1038,55 @@ object AaUiHook: AaHook() {
             addBtn(R.drawable.ic_sysbar_recent, android.view.KeyEvent.KEYCODE_APP_SWITCH)
             addBtn(R.drawable.ic_sysbar_back, android.view.KeyEvent.KEYCODE_BACK)
 
+            // Yüzen yuvarlak buton
+            val btn = android.widget.ImageView(wc).apply {
+                try { setImageDrawable(res.getDrawable(R.drawable.ic_fullscreen_24, null)); setColorFilter(0xFFFFFFFF.toInt()) } catch (t: Throwable) {}
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                setPadding((btnPx * 0.25f).toInt(), (btnPx * 0.25f).toInt(), (btnPx * 0.25f).toInt(), (btnPx * 0.25f).toInt())
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(0xCC202020.toInt())
+                    setStroke((1.5f * density).toInt(), 0x66FFFFFF)
+                }
+            }
+            btn.setOnClickListener {
+                val vis = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                panel.visibility = vis
+                if (vis == View.VISIBLE) overlayScheduleHide() else overlayHideRunnable?.let { overlayHandler.removeCallbacks(it) }
+            }
+            panel.setOnTouchListener { _, _ -> overlayScheduleHide(); false }
+
+            root.addView(panel, android.widget.LinearLayout.LayoutParams(panelPx + gap, ViewGroup.LayoutParams.WRAP_CONTENT))
+            root.addView(btn, android.widget.LinearLayout.LayoutParams(btnPx, btnPx))
+
             val lp = android.view.WindowManager.LayoutParams().apply {
                 type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 format = android.graphics.PixelFormat.TRANSLUCENT
                 flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
                 width = ViewGroup.LayoutParams.WRAP_CONTENT
-                height = ViewGroup.LayoutParams.MATCH_PARENT
-                x = -panelW
+                height = ViewGroup.LayoutParams.WRAP_CONTENT
+                x = (6 * density).toInt()
             }
-
-            var downX = 0f
-            handle.setOnTouchListener { _, ev ->
-                when (ev.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN -> { downX = ev.rawX; true }
-                    android.view.MotionEvent.ACTION_MOVE -> {
-                        if (ev.rawX - downX > handleW * 0.3f) overlayShow()
-                        true
-                    }
-                    else -> true
-                }
-            }
-            panel.setOnTouchListener { _, _ -> overlayScheduleHide(); false }
 
             wm.addView(root, lp)
-            overlayWm = wm; overlayParams = lp; overlayRoot = root
+            overlayWm = wm; overlayRoot = root; overlayPanel = panel; overlayBtn = btn
             overlayDisplayId = display.displayId
             overlayPanelAdded = true
-            log(tagName, "overlayPanel: added displayId=${display.displayId} panelW=$panelW handleW=$handleW")
+            log(tagName, "floatingButton: added displayId=${display.displayId} btn=$btnPx panel=$panelPx")
         } catch (t: Throwable) {
-            log(tagName, "overlayPanel: add failed", t)
+            log(tagName, "floatingButton: add failed", t)
         }
-    }
-
-    private fun overlayShow() {
-        try {
-            val lp = overlayParams ?: return
-            lp.x = 0
-            overlayWm?.updateViewLayout(overlayRoot, lp)
-            overlayScheduleHide()
-            log(tagName, "overlayPanel: shown")
-        } catch (t: Throwable) { log(tagName, "overlayShow err", t) }
-    }
-
-    private fun overlayHide() {
-        try {
-            val lp = overlayParams ?: return
-            lp.x = -overlayPanelWidth
-            overlayWm?.updateViewLayout(overlayRoot, lp)
-            log(tagName, "overlayPanel: hidden")
-        } catch (t: Throwable) { log(tagName, "overlayHide err", t) }
     }
 
     private fun overlayScheduleHide() {
         overlayHideRunnable?.let { overlayHandler.removeCallbacks(it) }
-        val r = Runnable { overlayHide() }
+        val r = Runnable {
+            try {
+                overlayPanel?.visibility = View.GONE
+                log(tagName, "floatingButton: collapsed (6s)")
+            } catch (t: Throwable) {}
+        }
         overlayHideRunnable = r
         overlayHandler.postDelayed(r, 6000L)
     }

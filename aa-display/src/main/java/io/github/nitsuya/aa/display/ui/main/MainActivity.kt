@@ -73,9 +73,15 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
                 baseBinding.mcvStatus.setOnClickListener {
                     MaterialAlertDialogBuilder(this)
                         .setTitle(R.string.need_reboot)
-                        .setPositiveButton(R.string.reboot) { _, _->
+                        .setMessage(R.string.need_reboot_message)
+                        .setNeutralButton(R.string.soft_reboot) { _, _ ->
+                            // zygote restart: kernel reboot yok, ~30 sn; system_server + hook'lar yeniden yüklenir
+                            Shell.getShell().newJob().add("setprop ctl.restart zygote").exec()
+                        }
+                        .setPositiveButton(R.string.reboot) { _, _ ->
                             Shell.getShell().newJob().add("reboot").exec()
                         }
+                        .setNegativeButton(android.R.string.cancel, null)
                         .show()
                 }
             }

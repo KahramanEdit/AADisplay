@@ -12,5 +12,7 @@
     <string name="need_reboot">Need Reboot</string>
     <string name="need_LSPosed">Need LSPosed</string>
     <string name="not_activated">Not Activated</string>
-    <string name="reboot">Reboot</string>
+    <string name="reboot">Normal Reboot</string>
+    <string name="soft_reboot">Soft Reboot</string>
+    <string name="need_reboot_message">Soft Reboot restarts the framework only (faster, no kernel reboot). Normal Reboot restarts the whole device.</string>
 </resources>

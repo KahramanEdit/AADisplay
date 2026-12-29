@@ -72,28 +72,18 @@ warning (may not work).
 Scope (`xposed_scope`): `android` (System Framework) + `com.google.android.projection.gearhead`
 (Android Auto), plus the launcher packages you configure.
 
-**`system_server` → `AndroidHook`**
-- `ServiceManager.addService` → injects `CoreManagerService` (the Binder bridge to the app)
-- `ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay` → lets our app launch onto the virtual display
-- `PhoneWindowManager.powerPress` → Screen-off-only mode (`(JIZ)` and `(JII)` signatures)
-- `ActivityTaskManagerService.startProcessAsync` / `IApplicationThread.bindApplication` → app context fix
+In short:
 
-**`com.google.android.projection.gearhead` → `AndroidAuoHook`**
-- `AaSignatureHook` — signature check bypass (DexKit string: "Package has more than one signature.")
-- `AaDpiHook` — injects `AndroidAutoDpi` into `DisplayParams` / `CarDisplay` constructors
-- `AaUiHook` — rewrites the AA layout (`LayoutInfo`), injects the `aa_facet_bar` control bar,
-  squares off the projected corners (`ProjectionWindowDecorationParams`), and opens AADisplay
-  automatically when the AA display shows up (`AutoOpen` via `DisplayManager.DisplayListener`)
-- `AaBtnEventHook` — physical AA key events; long-press runs `VoiceAssistShell`
-- `AaPropsHook` — injects extra Android Auto / Play Services Car properties
-- `AaBasicsHook` — install-source spoof (reports `com.android.vending`)
+- **System Framework side** — the module registers a small binder service for the app, lets the
+  mirrored window launch on the virtual display, and keeps the "screen off only" power behaviour.
+- **Android Auto side** — the module makes Android Auto accept the app, adjusts its layout to the
+  mirrored window (DPI, layout info, square corners), adds the optional `aa_facet_bar` control bar,
+  opens AADisplay automatically when the AA display appears, forwards the physical AA keys and
+  injects the extra properties from the settings screen.
+- **App side** — creates the VirtualDisplay, mirrors apps, shows the floating controller and runs
+  your optional shell commands.
 
-**App side**
-- `AaVirtualDisplayAdapter` — creates the virtual display, mirrors apps, handles tasks
-- `DisplayWindow` — floating controller on the phone screen (exit, screen-off, mirror, recent tasks)
-- `ShellManagerService` — runs your `CreateVirtualDisplayBefore` / `DestroyVirtualDisplayAfter` shell commands
-
-Log tag: `AAD_` (for example `AAD_AaUiHook`)
+Log tag: `AAD_`
 
 ---
 

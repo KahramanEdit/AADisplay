@@ -1123,22 +1123,30 @@ object AaUiHook: AaHook() {
             }
             val vg = sca as? ViewGroup ?: return
             var n = 0
+            var dumped = 0
             for (i in 0 until vg.childCount) {
                 val c = vg.getChildAt(i)
                 val lp = c.layoutParams ?: continue
                 val cls = lp.javaClass
-                fun getInt(name: String): Int = try { cls.getField(name).getInt(lp) } catch (t: Throwable) { -1 }
-                fun setInt(name: String, v: Int) { try { cls.getField(name).setInt(lp, v) } catch (t: Throwable) {} }
-                val toSpacer = (spacerId != 0) && (getInt("leftToRight") == spacerId || getInt("startToEnd") == spacerId)
-                if (!toSpacer) continue
-                // rail_spacer kısıtını kaldır -> parent-start
-                setInt("leftToRight", -1); setInt("startToEnd", -1)
-                setInt("leftToLeft", 0); setInt("startToStart", 0)
-                setInt("leftMargin", 0); setInt("startMargin", 0)
-                c.requestLayout()
-                n++
+                var changed = false
+                for (f in cls.fields) {
+                    if (f.type != Int::class.javaPrimitiveType) continue
+                    val nm = f.name
+                    if (!nm.contains("To")) continue
+                    val v = try { f.getInt(lp) } catch (t: Throwable) { continue }
+                    if (v != spacerId) continue
+                    if (logIt && dumped < 6) { dumped++; log(tagName, "fullscreen: lp=${cls.name} $nm=$v (child=${c.id})") }
+                    val parts = nm.split("To")
+                    if (parts.size != 2) continue
+                    val a = parts[0]; val b = parts[1]
+                    try { cls.getField("${a}To${a}").setInt(lp, 0) } catch (t: Throwable) {}
+                    try { f.setInt(lp, -1) } catch (t: Throwable) {}
+                    changed = true
+                }
+                if (changed) { c.requestLayout(); n++ }
             }
-            if (logIt) log(tagName, "fullscreen: $n view parent-start (rail 114 korunuyor)")
+            try { sca.requestLayout() } catch (t: Throwable) {}
+            if (logIt) log(tagName, "fullscreen: $n view parent-start (rail 114 korunuyor) sca=${sca.javaClass.name} children=${vg.childCount}")
         } catch (t: Throwable) {
             log(tagName, "installRailZeroer error", t)
         }

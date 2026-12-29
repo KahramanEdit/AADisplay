@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Module-LSPosed-8b5cf6?style=for-the-badge&labelColor=1e1e2e" alt="LSPosed" />
-  <img src="https://img.shields.io/badge/Version-0.26--fix5%20(versionCode%203009)-10b981?style=for-the-badge&labelColor=1e1e2e" alt="Version 0.26-fix5" />
+  <img src="https://img.shields.io/badge/Version-0.26--fix29%20(versionCode%203030)-10b981?style=for-the-badge&labelColor=1e1e2e" alt="Version 0.26-fix29" />
   <img src="https://img.shields.io/badge/Android-12%2B%20(minSdk%2031)-3ddc84?style=for-the-badge&labelColor=1e1e2e&logo=android&logoColor=white" alt="Android 12+" />
   <img src="https://img.shields.io/badge/Tested%20on-RedMagic%2011%20Pro%20(NX809J)-e11d48?style=for-the-badge&labelColor=1e1e2e" alt="RedMagic 11 Pro" />
   <img src="https://img.shields.io/badge/Android%20Auto-18.2-4285f4?style=for-the-badge&labelColor=1e1e2e" alt="Android Auto 18.2" />
@@ -15,6 +15,7 @@
 
 <p align="center">
   <a href="#why">Why</a> &bull;
+  <a href="#screenshots">Screenshots</a> &bull;
   <a href="#supported-android-auto-versions">AA versions</a> &bull;
   <a href="#how-it-works">How it works</a> &bull;
   <a href="#installation">Installation</a> &bull;
@@ -38,6 +39,17 @@ ends up on the car display.
 Fork of [Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay), rebuilt on the archived
 [koalaauto/AADisplay-Beta](https://github.com/koalaauto/AADisplay-Beta) `0.26#16.7+beta` tree,
 with Android Auto 18.2 fixes and a few additions — maintained by **Clenix/Kahraman**.
+
+---
+
+## Screenshots
+
+<table>
+<tr>
+<td align="center"><img src="https://raw.githubusercontent.com/KahramanEdit/AADisplay/main/Photos/IMG_20261229_220737.jpg" width="440" /><br/><sub><b>Panel hidden</b> — round floating button on the left edge</sub></td>
+<td align="center"><img src="https://raw.githubusercontent.com/KahramanEdit/AADisplay/main/Photos/IMG_20261229_220740.jpg" width="440" /><br/><sub><b>Panel open</b> — tap the button, hides again after 6 s</sub></td>
+</tr>
+</table>
 
 ---
 
@@ -174,7 +186,10 @@ export JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-21-openjdk
 | 0.26-fix2b | 3006 | Exit button restored (UI on main thread), disk log moved to `/data/system` |
 | 0.26-fix3 | 3007 | Links point at this fork; Android Auto version row on the main screen |
 | 0.26-fix4 | 3008 | Auto Open works without the facet bar (`DisplayListener`) |
-| **0.26-fix5** | **3009** | Root Privilege row gets a status icon |
+| 0.26-fix5 | 3009 | Root Privilege row gets a status icon |
+| 0.26-fix6 … fix14 | 3010–3018 | Auto-hide edge-swipe panel, 6 s timeout, auto-open via `ProjectionContext`, exit-button fixes, AA 18.2 display watcher |
+| 0.26-fix15 … fix22 | 3019–3026 | Exit button on disconnect, fullscreen (content margins, rail kept 114 px), Soft/Normal Reboot split, AA version row |
+| **0.26-fix29** | **3030** | **Round floating button opens the panel** (floating button in the facet bar, panel shift `(barW−railW)/2`, 6 s auto-collapse) |
 
 Detailed notes: [CHANGES.md](CHANGES.md)
 

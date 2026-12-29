@@ -481,22 +481,10 @@ object AaUiHook: AaHook() {
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 600)
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 1500)
                     h.postDelayed({ try { installRailZeroer(r, logIt = false) } catch (t: Throwable) {} }, 3000)
-                    try { installOverlayPanel(r.context) } catch (t: Throwable) { log(tagName, "overlayPanel err", t) }
                 } catch (t: Throwable) { log(tagName, "rainZero install err", t) }
                 return@hookAfter
             }
             if (inflateId !in resLayoutFacetBarIds) {
-                return@hookAfter
-            }
-            // Auto-Hide Panel açıkken AA'nın facet bar'ına artık dokunmuyoruz (rail 3 px
-            // olduğu için zaten görünmez). Panel KENDİ WindowManager penceresinde (overlay).
-            if (AADisplayConfig.AutoHidePanel.get(config)) {
-                val ctxF = (param.thisObject as LayoutInflater).context
-                try { installOverlayPanel(ctxF) } catch (t: Throwable) { log(tagName, "overlayPanel err", t) }
-                if (autoOpen) {
-                    runMain { delay(1000); startAaDisplay() }
-                }
-                log(tagName, "AaUiHook: facet bar skip (overlay panel mode)")
                 return@hookAfter
             }
             log(tagName, "AaUiHook: facet bar inflate hit id=${param.args[0]}, injecting aa_facet_bar")
@@ -1107,52 +1095,53 @@ object AaUiHook: AaHook() {
         overlayHandler.postDelayed(r, 6000L)
     }
 
-    // Tam ekran: rail_spacer + rail view genişliği 3 px (AA çökmesin diye 0 değil; 3 px siyah
-    // ince şerit kalır). 0 yapmak "Virtual display width must be positive" crash'ine yol açıyor.
+    // Tam ekran: rail_spacer GENİŞLİĞİNE DOKUNMA (facet bar display'i de bu genişlikte:
+    // 3 px yapınca panel 3 px kalıyor, 0 yapınca AA "Virtual display width must be positive"
+    // crash'i veriyor). Bunun yerine rail view'ı görünmez yap ve stable_content_area
+    // içindeki içerik view'larını reflection ile parent-start'a bağla -> içerik rail alanının
+    // altına yayılır, panel (aa_facet_bar) normal 114 px genişliğinde kalır.
     private fun installRailZeroer(root: View, logIt: Boolean = true) {
         try {
             val pkg = root.context.packageName
             val res = root.resources
             val spacerId = res.getIdentifier("rail_spacer", "id", pkg)
             val railId = res.getIdentifier("rail", "id", pkg)
-            val sp: View? = if (spacerId != 0) root.findViewById(spacerId) else null
-            val rv: View? = if (railId != 0) root.findViewById(railId) else null
-            if (logIt) log(tagName, "railSlim: spacer=$sp rail=$rv")
+            val demandRailId = res.getIdentifier("demand_rail", "id", pkg)
+            val scaId = res.getIdentifier("stable_content_area", "id", pkg)
 
-            val SLIVER = 3
-            // Siyah rail arka planını transparan yap (3px'lik şerit artık görünmesin)
-            try { rv?.setBackgroundColor(android.graphics.Color.TRANSPARENT); rv?.alpha = 0f } catch (t: Throwable) {}
+            // siyah rail görünümlerini gizle
+            try {
+                if (railId != 0) root.findViewById<View>(railId)?.let { it.alpha = 0f; it.setBackgroundColor(0) }
+                if (demandRailId != 0) root.findViewById<View>(demandRailId)?.let { it.alpha = 0f; it.setBackgroundColor(0) }
+            } catch (t: Throwable) { log(tagName, "railHide err", t) }
 
-            // İçerik view'larını 3px sola kaydır -> rail_spacer'ın bıraktığı 3px boşluğu
-            // içerik kapatır, tam ekran olur. (0 genişlik AA'yı çökerttiği için bu yöntem.)
-            val contentNames = arrayOf(
-                "map", "map_compat", "dashboard_content", "activity",
-                "notification_center", "demand",
-                "assistant_immersive_partial_content", "assistant_immersive_fullscreen"
-            )
-            val contentViews = contentNames.mapNotNull { n ->
-                val id = res.getIdentifier(n, "id", pkg)
-                if (id != 0) root.findViewById<View>(id) else null
+            // stable_content_area: ConstraintLayout; cast ETME (gearhead'in classloader'ındaki
+            // tip bizimkinden farklı) -> findViewByid + reflection
+            if (scaId == 0) { if (logIt) log(tagName, "fullscreen: stable_content_area id yok"); return }
+            val sca = root.findViewById<View>(scaId) ?: run {
+                if (logIt) log(tagName, "fullscreen: stable_content_area bulunamadı"); return
             }
-
-            fun slim(tag: String) {
-                try {
-                    if (sp != null && sp.layoutParams.width != SLIVER) { sp.layoutParams.width = SLIVER; sp.requestLayout() }
-                    if (rv != null && rv.layoutParams.width != SLIVER) { rv.layoutParams.width = SLIVER; rv.requestLayout() }
-                    var moved = 0
-                    for (v in contentViews) {
-                        if (v.translationX != -SLIVER.toFloat()) { v.translationX = -SLIVER.toFloat(); moved++ }
-                    }
-                    if (logIt) log(tagName, "railSlim($tag): spacer=%s, contentShifted=%d".format(sp?.width, moved))
-                } catch (t: Throwable) { log(tagName, "railSlim err", t) }
+            val vg = sca as? ViewGroup ?: return
+            var n = 0
+            for (i in 0 until vg.childCount) {
+                val c = vg.getChildAt(i)
+                val lp = c.layoutParams ?: continue
+                val cls = lp.javaClass
+                fun getInt(name: String): Int = try { cls.getField(name).getInt(lp) } catch (t: Throwable) { -1 }
+                fun setInt(name: String, v: Int) { try { cls.getField(name).setInt(lp, v) } catch (t: Throwable) {} }
+                val toSpacer = (spacerId != 0) && (getInt("leftToRight") == spacerId || getInt("startToEnd") == spacerId)
+                if (!toSpacer) continue
+                // rail_spacer kısıtını kaldır -> parent-start
+                setInt("leftToRight", -1); setInt("startToEnd", -1)
+                setInt("leftToLeft", 0); setInt("startToStart", 0)
+                setInt("leftMargin", 0); setInt("startMargin", 0)
+                c.requestLayout()
+                n++
             }
-            slim("inflate")
-            root.viewTreeObserver.addOnGlobalLayoutListener {
-                val w = if (sp != null) sp.width else rv?.width ?: 0
-                val shifted = contentViews.firstOrNull { it.translationX != -SLIVER.toFloat() } != null
-                if (w > SLIVER || shifted) slim("layout")
-            }
-        } catch (t: Throwable) { log(tagName, "installRailZeroer error", t) }
+            if (logIt) log(tagName, "fullscreen: $n view parent-start (rail 114 korunuyor)")
+        } catch (t: Throwable) {
+            log(tagName, "installRailZeroer error", t)
+        }
     }
 
     private fun applyRailWidth(tag: String) { /* no-op: rail genişliği artık değiştirilmiyor */ }

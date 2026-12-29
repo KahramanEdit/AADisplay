@@ -1124,39 +1124,64 @@ object AaUiHook: AaHook() {
                 if (logIt) log(tagName, "fullscreen: stable_content_area bulunamadı"); return
             }
             val vg = sca as? ViewGroup ?: return
-            // Rail genişliği: spacer'ın gerçek genişliği (facet bar display'i de bu genişlikte)
-            val railW = try { (sp ?: rv)?.width?.takeIf { it > 0 } ?: 0 } catch (t: Throwable) { 0 }
-            if (railW == 0) { if (logIt) log(tagName, "fullscreen: railW=0, henüz layout yok"); return }
-            // rail solda mı sağda mı? (spacer'ın x'i ekran ortasından küçükse soldadır)
-            val railOnLeft = try { ((sp ?: rv)?.x ?: 0f) < root.width / 2f } catch (t: Throwable) { true }
+            // Rail genişliği: LAYOUT BEKLEME -> dimen kaynağından oku (her zaman hazır).
+            // (sp.width layout pass'e kadar 0 oluyordu -> "railW=0, henüz layout yok" logu)
+            val dimId = res.getIdentifier("coolwalk_vertical_rail_width", "dimen", pkg)
+            var railW = try { if (dimId != 0) res.getDimensionPixelSize(dimId) else 0 } catch (t: Throwable) { 0 }
+            if (railW == 0) railW = try { (sp ?: rv)?.width?.takeIf { it > 0 } ?: 114 } catch (t: Throwable) { 114 }
+            // rail solda mı sağda mı? (root genişliği henüz 0 ise solda varsay)
+            val rootW = root.width
+            val railOnLeft = try {
+                if (rootW > 0) ((sp ?: rv)?.x ?: 0f) < rootW / 2f else true
+            } catch (t: Throwable) { true }
+
+            // Bir sınıfın tüm int alanları (public olmasın — R8 private yapmış olabilir)
+            fun allIntFields(cls: Class<*>): List<java.lang.reflect.Field> {
+                val out = ArrayList<java.lang.reflect.Field>()
+                var c: Class<*>? = cls
+                while (c != null && c != java.lang.Object::class.java) {
+                    for (f in c.declaredFields) {
+                        if (f.type == Int::class.javaPrimitiveType) {
+                            try { f.isAccessible = true } catch (t: Throwable) {}
+                            out.add(f)
+                        }
+                    }
+                    c = c.superclass
+                }
+                return out
+            }
+
             var n = 0
+            var dumped = 0
             for (i in 0 until vg.childCount) {
                 val c = vg.getChildAt(i)
                 val lp = c.layoutParams ?: continue
                 var linkedToSpacer = false
-                // R8 alan adlarını kısaltmış -> isim yok, değer == spacerId araması yap
-                for (f in lp.javaClass.fields) {
-                    if (f.type != Int::class.javaPrimitiveType) continue
-                    if (f.name == "leftMargin" || f.name == "rightMargin" || f.name == "startMargin" || f.name == "endMargin") continue
+                for (f in allIntFields(lp.javaClass)) {
+                    val nm = f.name
+                    if (nm == "leftMargin" || nm == "rightMargin" || nm == "startMargin" || nm == "endMargin") continue
                     val v = try { f.getInt(lp) } catch (t: Throwable) { continue }
-                    if (v == spacerId) { linkedToSpacer = true; break }
+                    if (v == spacerId) {
+                        linkedToSpacer = true
+                        if (logIt && dumped < 8) { dumped++; log(tagName, "fullscreen: child=${c.id} lp=${lp.javaClass.name} field=$nm=$v") }
+                        break
+                    }
                 }
                 if (!linkedToSpacer) continue
                 try {
                     val mlp = lp as? android.view.ViewGroup.MarginLayoutParams
                     if (mlp == null) { if (logIt && n == 0) log(tagName, "fullscreen: lp MarginLayoutParams degil (${lp.javaClass.name})"); continue }
                     if (railOnLeft) {
-                        mlp.leftMargin = -railW
-                        try { mlp.setMarginStart(-railW) } catch (t: Throwable) {}
+                        if (mlp.leftMargin != -railW) { mlp.leftMargin = -railW; try { mlp.setMarginStart(-railW) } catch (t: Throwable) {} }
                     } else {
-                        mlp.rightMargin = -railW
-                        try { mlp.setMarginEnd(-railW) } catch (t: Throwable) {}
+                        if (mlp.rightMargin != -railW) { mlp.rightMargin = -railW; try { mlp.setMarginEnd(-railW) } catch (t: Throwable) {} }
                     }
                     c.requestLayout(); n++
                 } catch (t: Throwable) { log(tagName, "margin set err child=${c.id}", t) }
             }
             try { sca.requestLayout() } catch (t: Throwable) {}
-            if (logIt) log(tagName, "fullscreen: $n child margin bulundu (railW=$railW left=$railOnLeft) sca=${sca.javaClass.name} children=${vg.childCount}")
+
+            log(tagName, "fullscreen: $n child margin (railW=$railW left=$railOnLeft) sca=${sca.javaClass.name} children=${vg.childCount}")
         } catch (t: Throwable) {
             log(tagName, "installRailZeroer error", t)
         }

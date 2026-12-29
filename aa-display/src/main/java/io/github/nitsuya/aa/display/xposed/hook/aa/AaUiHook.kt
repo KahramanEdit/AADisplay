@@ -856,7 +856,17 @@ object AaUiHook: AaHook() {
 
             bar.post {
                 try {
-                    val w = bar.width
+                    // Panel ANA PENCERESİNİN genişliğine sığdır: bar 227px ölçülüyordu ama
+                    // pencere daha dar (facet bar penceresi ~114px) -> sağ yarısı kesiliyordu
+                    // ("yarıda kalıyor" görünümü). bar genişliğini pencere genişliğine çek.
+                    val rootW = (bar.rootView as? View)?.width ?: 0
+                    val winW = if (rootW > 0) rootW else bar.width
+                    if (winW > 0 && bar.layoutParams.width != winW) {
+                        bar.layoutParams.width = winW
+                        bar.requestLayout()
+                    }
+                    val w = winW
+                    log(tagName, "autoHide: winW=$rootW barW=${bar.width} kullanilan=$w")
                     if (w <= 0) {
                         log(tagName, "autoHide: bar width=0, skip")
                         return@post

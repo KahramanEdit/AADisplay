@@ -848,7 +848,7 @@ object AaUiHook: AaHook() {
     // Soldaki kontrol barı normalde ekran dışına kaydırılmış (görünmez); ekranın
     // sol kenarından içeri çekince 10 sn görünür, sonra yine gizlenir.
     // ---------------------------------------------------------------------
-    private fun installAutoHidePanel(bar: ViewGroup, ctx: android.content.Context) {
+    private fun installAutoHidePanel(bar: View, ctx: android.content.Context) {
         try {
             val density = ctx.resources.displayMetrics.density
             val edgePx = (28 * density).toInt()
@@ -856,110 +856,143 @@ object AaUiHook: AaHook() {
 
             bar.post {
                 try {
-                    // KAYDIRMA YOK! AA FacetBar yüzeyini ray genişliği (114px) ile kırpıyor;
-                    // bar kaydırılınca / kök genişliği büyüyünce panel yarıda kesiliyordu.
-                    // Yeni yaklaşım: bar yerinde kalır - kapalıyken SADECE yuvarlak buton,
-                    // açıkken navigasyon butonları görünür (visibility swap).
-                    // Bar genişliğini RAY genişliğine (114 px) sabitle; yoksa AA yüzeyi 114'te
-                    // kırpar, buton/panel 227 genişlikte çizilip yarısı kesilir.
-                    val dimId2 = ctx.resources.getIdentifier("coolwalk_vertical_rail_width", "dimen", ctx.packageName)
-                    val railW = if (dimId2 != 0) ctx.resources.getDimensionPixelSize(dimId2) else 114
-                    val rootV = bar.rootView as? ViewGroup
-                    try { bar.setBackgroundColor(android.graphics.Color.TRANSPARENT) } catch (t: Throwable) {}
-                    try { rootV?.setBackgroundColor(android.graphics.Color.TRANSPARENT) } catch (t: Throwable) {}
-                    try {
-                        if (bar.layoutParams.width != railW) { bar.layoutParams.width = railW; bar.requestLayout() }
-                    } catch (t: Throwable) { log(tagName, "autoHide: bar width err", t) }
-                    try {
-                        if (rootV != null && rootV.layoutParams.width != railW) { rootV.layoutParams.width = railW; rootV.requestLayout() }
-                    } catch (t: Throwable) { log(tagName, "autoHide: root width err", t) }
-                    if (railW <= 0) { log(tagName, "autoHide: railW=0, skip"); return@post }
-                    val w = railW
-                    log(tagName, "autoHide: railW=$railW barW=${bar.width} rootW=${rootV?.width}")
-                    bar.postDelayed({ log(tagName, "autoHide: afterLayout barW=${bar.width} rootW=${rootV?.width} barLp=${bar.layoutParams.width}") }, 800)
-                    val btnPx = (52 * density).toInt()
-
-                    // bar içeriği (taşınan AA view'ları + bizim 3 nav butonu)
-                    val content = ArrayList<View>()
-                    for (i in 0 until bar.childCount) content.add(bar.getChildAt(i))
-
-                    // Yuvarlak buton: bar'ın İÇİNE ConstraintLayout ile ortala
-                    val resMod = try { ctx.createPackageContext(BuildConfig.APPLICATION_ID, 0).resources } catch (t: Throwable) { ctx.resources }
-                    val toggle = android.widget.ImageView(ctx).apply {
-                        try {
-                            setImageDrawable(resMod.getDrawable(R.drawable.ic_fullscreen_24, null))
-                            setColorFilter(0xFFFFFFFF.toInt())
-                        } catch (t: Throwable) {}
-                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                        val pad = (btnPx * 0.25f).toInt()
-                        setPadding(pad, pad, pad, pad)
-                        background = android.graphics.drawable.GradientDrawable().apply {
-                            shape = android.graphics.drawable.GradientDrawable.OVAL
-                            setColor(0xCC202020.toInt())
-                            setStroke((1.5f * density).toInt(), 0x66FFFFFF)
-                        }
+                    // Panel ANA PENCERESİNİN genişliğine sığdır: bar 227px ölçülüyordu ama
+                    // pencere daha dar (facet bar penceresi ~114px) -> sağ yarısı kesiliyordu
+                    // ("yarıda kalıyor" görünümü). bar genişliğini pencere genişliğine çek.
+                    val rootW = (bar.rootView as? View)?.width ?: 0
+                    val winW = if (rootW > 0) rootW else bar.width
+                    if (winW > 0 && bar.layoutParams.width != winW) {
+                        bar.layoutParams.width = winW
+                        bar.requestLayout()
                     }
-                    val clp = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(btnPx, btnPx)
-                    clp.startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
-                    clp.endToEnd = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
-                    clp.topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
-                    clp.bottomToBottom = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
-                    (bar as? androidx.constraintlayout.widget.ConstraintLayout)?.addView(toggle, clp)
-                        ?: bar.addView(toggle, clp)
-                    log(tagName, "toggleBtn: added into bar ($btnPx px)")
+                    val w = winW
+                    // Görünür alan ray genişliği (114) -> bar 227 genişliğin ortası (113) kırpma
+                    // sınırında kalıyor, ikonlar yarısı kesiliyordu. Paneli görünür alanın ortasına
+                    // taşımak için sağa (w - railW)/2 kadar kaydır.
+                    val dimId3 = ctx.resources.getIdentifier("coolwalk_vertical_rail_width", "dimen", ctx.packageName)
+                    val railW = if (dimId3 != 0) ctx.resources.getDimensionPixelSize(dimId3) else 114
+                    val shiftPx = ((w - railW) / 2).coerceAtLeast(0)
+                    log(tagName, "autoHide: winW=$rootW barW=${bar.width} kullanilan=$w railW=$railW shift=$shiftPx")
+                    if (w <= 0) {
+                        log(tagName, "autoHide: bar width=0, skip")
+                        return@post
+                    }
+                    bar.translationX = (-w).toFloat()
+                    bar.alpha = 0f
+
+                    panelVisible = false
+                    applyRailWidth("autoHideInit")
 
                     var hideRunnable: Runnable? = null
-                    fun collapsed() = toggle.visibility == View.VISIBLE
-                    val collapse = fun() {
-                        for (v in content) if (v !== toggle && v.visibility != View.GONE) v.visibility = View.GONE
-                        toggle.visibility = View.VISIBLE
+                    fun hide() {
                         panelVisible = false
-                        hideRunnable?.let { bar.removeCallbacks(it) }
-                        log(tagName, "panel: collapsed")
+                        applyRailWidth("hide")
+                        bar.animate().translationX((-w).toFloat()).alpha(0f).setDuration(200).start()
                     }
-                    val expand = fun() {
-                        for (v in content) if (v !== toggle && v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
-                        toggle.visibility = View.GONE
-                        panelVisible = true
+                    fun scheduleHide() {
                         hideRunnable?.let { bar.removeCallbacks(it) }
-                        val r = Runnable { collapse() }
+                        val r = Runnable { hide() }
                         hideRunnable = r
                         bar.postDelayed(r, hideDelayMs)
-                        log(tagName, "panel: expanded")
                     }
-                    toggle.setOnClickListener {
-                        if (collapsed()) expand() else collapse()
+                    fun show() {
+                        panelVisible = true
+                        applyRailWidth("show")
+                        bar.animate().translationX(shiftPx.toFloat()).alpha(1f).setDuration(200).start()
+                        scheduleHide()
                     }
-                    // panel içine her dokunuşta süre sıfırla
+
+                    // Panel içine her dokunuşta süre sıfırla (tıklamayı engellemeden)
                     fun resetOnTouch(v: View) {
-                        if (v === toggle) return
-                        v.setOnTouchListener { _, _ -> if (!collapsed()) { hideRunnable?.let { bar.removeCallbacks(it) }; val r = Runnable { collapse() }; hideRunnable = r; bar.postDelayed(r, hideDelayMs) }; false }
-                        if (v is ViewGroup) for (i in 0 until v.childCount) resetOnTouch(v.getChildAt(i))
+                        v.setOnTouchListener { _, _ -> scheduleHide(); false }
+                        if (v is ViewGroup) {
+                            for (i in 0 until v.childCount) resetOnTouch(v.getChildAt(i))
+                        }
                     }
-                    for (v in content) resetOnTouch(v)
+                    resetOnTouch(bar)
 
-                    // İlk durum: kapalı (sadece yuvarlak buton görünsün)
-                    collapse()
+                    // Sol kenarda görünmez yakalayıcı şerit
+                    val root = bar.rootView as? ViewGroup ?: run {
+                        log(tagName, "autoHide: rootView is not ViewGroup, skip")
+                        return@post
+                    }
+                    val strip = View(ctx)
+                    strip.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    val lp = android.widget.FrameLayout.LayoutParams(edgePx, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                    lp.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                    strip.setOnTouchListener { _, ev ->
+                        when (ev.actionMasked) {
+                            android.view.MotionEvent.ACTION_DOWN -> { strip.tag = ev.rawX; true }
+                            android.view.MotionEvent.ACTION_MOVE -> {
+                                val startX = (strip.tag as? Float) ?: return@setOnTouchListener true
+                                if (ev.rawX - startX > edgePx / 2f) { show(); true } else true
+                            }
+                            else -> true
+                        }
+                    }
+                    root.addView(strip, lp)
 
-                    // Sol kenar çekme şeridi (root) -> expand
-                    val root = bar.rootView as? ViewGroup
-                    if (root != null) {
-                        val strip = View(ctx)
-                        strip.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        val lp = android.widget.FrameLayout.LayoutParams((24 * density).toInt(), android.view.ViewGroup.LayoutParams.MATCH_PARENT)
-                        lp.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-                        strip.setOnTouchListener { _, ev ->
-                            when (ev.actionMasked) {
-                                android.view.MotionEvent.ACTION_DOWN -> { strip.tag = ev.rawX; true }
-                                android.view.MotionEvent.ACTION_MOVE -> {
-                                    val sx = (strip.tag as? Float) ?: return@setOnTouchListener true
-                                    if (ev.rawX - sx > (8 * density)) expand()
-                                    true
+                    // Ana AA layout'una da geniş (24dp) görünmez çekme şeridi: facet bar
+                    // penceresi 3 px olduğunda dokunmak imkânsız kalıyordu.
+                    try {
+                        val mainRoot = mainRailRoot?.get() as? ViewGroup
+                        if (mainRoot != null) {
+                            val s2 = View(ctx)
+                            s2.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            val sw = (24 * density).toInt()
+                            val lp2 = if (mainRoot is androidx.constraintlayout.widget.ConstraintLayout) {
+                                androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(sw, android.view.ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                                    startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                                    topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                                    bottomToBottom = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
                                 }
-                                else -> true
+                            } else {
+                                android.view.ViewGroup.LayoutParams(sw, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                            }
+                            s2.setOnTouchListener { _, ev ->
+                                when (ev.actionMasked) {
+                                    android.view.MotionEvent.ACTION_DOWN -> { s2.tag = ev.rawX; true }
+                                    android.view.MotionEvent.ACTION_MOVE -> {
+                                        val sx = (s2.tag as? Float) ?: return@setOnTouchListener true
+                                        if (ev.rawX - sx > sw / 3f) { show(); true } else true
+                                    }
+                                    else -> true
+                                }
+                            }
+                            mainRoot.addView(s2, lp2)
+                            log(tagName, "autoHide: main swipe strip added (${sw}px)")
+                        }
+                    } catch (t: Throwable) { log(tagName, "autoHide: main strip error", t) }
+
+                    // YÜZEN YUVARLAK BUTON: bar penceresinin root'una eklenir (bar kaydırılsa da
+                    // yerinde kalır). Tıklayınca panel (bar) gelir; 6 sn sonra hide() tekrar kapatır.
+                    try {
+                        val btnPx = (46 * density).toInt()
+                        val rctx = root.context
+                        val btn = android.widget.ImageView(rctx).apply {
+                            try {
+                                val resMod = rctx.createPackageContext(BuildConfig.APPLICATION_ID, 0).resources
+                                setImageDrawable(resMod.getDrawable(R.drawable.ic_fullscreen_24, null))
+                                setColorFilter(0xFFFFFFFF.toInt())
+                            } catch (t: Throwable) {}
+                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                            val pad = (btnPx * 0.25f).toInt()
+                            setPadding(pad, pad, pad, pad)
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                shape = android.graphics.drawable.GradientDrawable.OVAL
+                                setColor(0xCC202020.toInt())
+                                setStroke((1.5f * density).toInt(), 0x66FFFFFF)
+                            }
+                            setOnClickListener {
+                                try { show() } catch (t: Throwable) {}
                             }
                         }
-                        root.addView(strip, lp)
+                        val blp = android.widget.FrameLayout.LayoutParams(btnPx, btnPx)
+                        blp.gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                        root.addView(btn, blp)
+                        log(tagName, "floatingBtn: added to facetbar root ($btnPx px)")
+                    } catch (t: Throwable) {
+                        log(tagName, "floatingBtn: add error", t)
                     }
 
                     log(tagName, "autoHide: installed (w=$w edge=${edgePx}px)")

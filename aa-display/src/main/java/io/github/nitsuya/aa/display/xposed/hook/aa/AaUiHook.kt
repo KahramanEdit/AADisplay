@@ -876,6 +876,7 @@ object AaUiHook: AaHook() {
                     if (railW <= 0) { log(tagName, "autoHide: railW=0, skip"); return@post }
                     val w = railW
                     log(tagName, "autoHide: railW=$railW barW=${bar.width} rootW=${rootV?.width}")
+                    bar.postDelayed({ log(tagName, "autoHide: afterLayout barW=${bar.width} rootW=${rootV?.width} barLp=${bar.layoutParams.width}") }, 800)
                     val btnPx = (52 * density).toInt()
 
                     // bar içeriği (taşınan AA view'ları + bizim 3 nav butonu)

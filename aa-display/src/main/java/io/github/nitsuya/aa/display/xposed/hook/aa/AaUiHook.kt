@@ -860,9 +860,22 @@ object AaUiHook: AaHook() {
                     // bar kaydırılınca / kök genişliği büyüyünce panel yarıda kesiliyordu.
                     // Yeni yaklaşım: bar yerinde kalır - kapalıyken SADECE yuvarlak buton,
                     // açıkken navigasyon butonları görünür (visibility swap).
-                    val railW = bar.width
-                    if (railW <= 0) { log(tagName, "autoHide: bar width=0, skip"); return@post }
+                    // Bar genişliğini RAY genişliğine (114 px) sabitle; yoksa AA yüzeyi 114'te
+                    // kırpar, buton/panel 227 genişlikte çizilip yarısı kesilir.
+                    val dimId2 = ctx.resources.getIdentifier("coolwalk_vertical_rail_width", "dimen", ctx.packageName)
+                    val railW = if (dimId2 != 0) ctx.resources.getDimensionPixelSize(dimId2) else 114
+                    val rootV = bar.rootView as? ViewGroup
+                    try { bar.setBackgroundColor(android.graphics.Color.TRANSPARENT) } catch (t: Throwable) {}
+                    try { rootV?.setBackgroundColor(android.graphics.Color.TRANSPARENT) } catch (t: Throwable) {}
+                    try {
+                        if (bar.layoutParams.width != railW) { bar.layoutParams.width = railW; bar.requestLayout() }
+                    } catch (t: Throwable) { log(tagName, "autoHide: bar width err", t) }
+                    try {
+                        if (rootV != null && rootV.layoutParams.width != railW) { rootV.layoutParams.width = railW; rootV.requestLayout() }
+                    } catch (t: Throwable) { log(tagName, "autoHide: root width err", t) }
+                    if (railW <= 0) { log(tagName, "autoHide: railW=0, skip"); return@post }
                     val w = railW
+                    log(tagName, "autoHide: railW=$railW barW=${bar.width} rootW=${rootV?.width}")
                     val btnPx = (52 * density).toInt()
 
                     // bar içeriği (taşınan AA view'ları + bizim 3 nav butonu)

@@ -856,17 +856,23 @@ object AaUiHook: AaHook() {
 
             bar.post {
                 try {
-                    // Panel ANA PENCERESİNİN genişliğine sığdır: bar 227px ölçülüyordu ama
-                    // pencere daha dar (facet bar penceresi ~114px) -> sağ yarısı kesiliyordu
-                    // ("yarıda kalıyor" görünümü). bar genişliğini pencere genişliğine çek.
-                    val rootW = (bar.rootView as? View)?.width ?: 0
-                    val winW = if (rootW > 0) rootW else bar.width
-                    if (winW > 0 && bar.layoutParams.width != winW) {
-                        bar.layoutParams.width = winW
-                        bar.requestLayout()
-                    }
-                    val w = winW
-                    log(tagName, "autoHide: winW=$rootW barW=${bar.width} kullanilan=$w")
+                    // AA, FacetBar yüzeyini RAY GENİŞLİĞİ kadar kırpıyor (coolwalk_vertical_rail_width
+                    // = 114px). Yüzen butonu ekleyince kök (wrap_content) 227px'e şişti -> panelin
+                    // sağ yarısı kırpılıyordu ("yarıda kalıyor"). Kök + bar genişliğini ray genişliğine
+                    // sabitle; kaydırma mesafesi de o genişlik olsun.
+                    val dimId2 = ctx.resources.getIdentifier("coolwalk_vertical_rail_width", "dimen", ctx.packageName)
+                    val railW = if (dimId2 != 0) ctx.resources.getDimensionPixelSize(dimId2) else 114
+                    val rootV = bar.rootView as? ViewGroup
+                    try {
+                        if (rootV != null && rootV.layoutParams.width != railW) {
+                            rootV.layoutParams.width = railW; rootV.requestLayout()
+                        }
+                    } catch (t: Throwable) { log(tagName, "autoHide: root width err", t) }
+                    try {
+                        if (bar.layoutParams.width != railW) { bar.layoutParams.width = railW; bar.requestLayout() }
+                    } catch (t: Throwable) { log(tagName, "autoHide: bar width err", t) }
+                    val w = railW
+                    log(tagName, "autoHide: railW=$railW (root=${rootV?.width} bar=${bar.width})")
                     if (w <= 0) {
                         log(tagName, "autoHide: bar width=0, skip")
                         return@post
@@ -982,7 +988,7 @@ object AaUiHook: AaHook() {
                             }
                         }
                         val blp = android.widget.FrameLayout.LayoutParams(btnPx, btnPx)
-                        blp.gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                        blp.gravity = android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.CENTER_VERTICAL
                         root.addView(btn, blp)
                         log(tagName, "floatingBtn: added to facetbar root ($btnPx px)")
                     } catch (t: Throwable) {

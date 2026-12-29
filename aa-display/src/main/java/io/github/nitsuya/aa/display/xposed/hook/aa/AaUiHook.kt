@@ -1108,6 +1108,8 @@ object AaUiHook: AaHook() {
             val railId = res.getIdentifier("rail", "id", pkg)
             val demandRailId = res.getIdentifier("demand_rail", "id", pkg)
             val scaId = res.getIdentifier("stable_content_area", "id", pkg)
+            val sp: View? = if (spacerId != 0) root.findViewById(spacerId) else null
+            val rv: View? = if (railId != 0) root.findViewById(railId) else null
 
             // siyah rail görünümlerini gizle
             try {
@@ -1122,31 +1124,39 @@ object AaUiHook: AaHook() {
                 if (logIt) log(tagName, "fullscreen: stable_content_area bulunamadı"); return
             }
             val vg = sca as? ViewGroup ?: return
+            // Rail genişliği: spacer'ın gerçek genişliği (facet bar display'i de bu genişlikte)
+            val railW = try { (sp ?: rv)?.width?.takeIf { it > 0 } ?: 0 } catch (t: Throwable) { 0 }
+            if (railW == 0) { if (logIt) log(tagName, "fullscreen: railW=0, henüz layout yok"); return }
+            // rail solda mı sağda mı? (spacer'ın x'i ekran ortasından küçükse soldadır)
+            val railOnLeft = try { ((sp ?: rv)?.x ?: 0f) < root.width / 2f } catch (t: Throwable) { true }
             var n = 0
-            var dumped = 0
             for (i in 0 until vg.childCount) {
                 val c = vg.getChildAt(i)
                 val lp = c.layoutParams ?: continue
-                val cls = lp.javaClass
-                var changed = false
-                for (f in cls.fields) {
+                var linkedToSpacer = false
+                // R8 alan adlarını kısaltmış -> isim yok, değer == spacerId araması yap
+                for (f in lp.javaClass.fields) {
                     if (f.type != Int::class.javaPrimitiveType) continue
-                    val nm = f.name
-                    if (!nm.contains("To")) continue
+                    if (f.name == "leftMargin" || f.name == "rightMargin" || f.name == "startMargin" || f.name == "endMargin") continue
                     val v = try { f.getInt(lp) } catch (t: Throwable) { continue }
-                    if (v != spacerId) continue
-                    if (logIt && dumped < 6) { dumped++; log(tagName, "fullscreen: lp=${cls.name} $nm=$v (child=${c.id})") }
-                    val parts = nm.split("To")
-                    if (parts.size != 2) continue
-                    val a = parts[0]; val b = parts[1]
-                    try { cls.getField("${a}To${a}").setInt(lp, 0) } catch (t: Throwable) {}
-                    try { f.setInt(lp, -1) } catch (t: Throwable) {}
-                    changed = true
+                    if (v == spacerId) { linkedToSpacer = true; break }
                 }
-                if (changed) { c.requestLayout(); n++ }
+                if (!linkedToSpacer) continue
+                try {
+                    val mlp = lp as? android.view.ViewGroup.MarginLayoutParams
+                    if (mlp == null) { if (logIt && n == 0) log(tagName, "fullscreen: lp MarginLayoutParams degil (${lp.javaClass.name})"); continue }
+                    if (railOnLeft) {
+                        mlp.leftMargin = -railW
+                        try { mlp.setMarginStart(-railW) } catch (t: Throwable) {}
+                    } else {
+                        mlp.rightMargin = -railW
+                        try { mlp.setMarginEnd(-railW) } catch (t: Throwable) {}
+                    }
+                    c.requestLayout(); n++
+                } catch (t: Throwable) { log(tagName, "margin set err child=${c.id}", t) }
             }
             try { sca.requestLayout() } catch (t: Throwable) {}
-            if (logIt) log(tagName, "fullscreen: $n view parent-start (rail 114 korunuyor) sca=${sca.javaClass.name} children=${vg.childCount}")
+            if (logIt) log(tagName, "fullscreen: $n child margin bulundu (railW=$railW left=$railOnLeft) sca=${sca.javaClass.name} children=${vg.childCount}")
         } catch (t: Throwable) {
             log(tagName, "installRailZeroer error", t)
         }

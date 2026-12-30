@@ -884,10 +884,35 @@ object AaUiHook: AaHook() {
                     applyRailWidth("autoHideInit")
 
                     var hideRunnable: Runnable? = null
+
+                    // Yüzen buton: 3 sn dokunulmazsa GÖRÜNMEZ (alpha 0) olur; buton yerinde
+                    // kalır (tıklanabilir). Panel kapanınca 3 sn sonra gizlenir.
+                    var btnView: android.widget.ImageView? = null
+                    var btnHideRunnable: Runnable? = null
+                    fun cancelBtnHide() { btnHideRunnable?.let { bar.removeCallbacks(it) }; btnHideRunnable = null }
+                    fun scheduleBtnHide() {
+                        cancelBtnHide()
+                        val b = btnView ?: return
+                        val r = Runnable {
+                            if (!panelVisible) {
+                                b.animate().alpha(0f).setDuration(200).start()
+                                log(tagName, "floatingBtn: hidden (3s)")
+                            }
+                        }
+                        btnHideRunnable = r
+                        bar.postDelayed(r, 3000L)
+                    }
+                    fun wakeBtn() {
+                        val b = btnView ?: return
+                        if (b.alpha < 1f) b.animate().alpha(1f).setDuration(150).start()
+                        if (!panelVisible) scheduleBtnHide()
+                    }
+
                     fun hide() {
                         panelVisible = false
                         applyRailWidth("hide")
                         bar.animate().translationX((-w).toFloat()).alpha(0f).setDuration(200).start()
+                        scheduleBtnHide()
                     }
                     fun scheduleHide() {
                         hideRunnable?.let { bar.removeCallbacks(it) }
@@ -898,6 +923,8 @@ object AaUiHook: AaHook() {
                     fun show() {
                         panelVisible = true
                         applyRailWidth("show")
+                        cancelBtnHide()
+                        btnView?.alpha = 1f
                         bar.animate().translationX(shiftPx.toFloat()).alpha(1f).setDuration(200).start()
                         scheduleHide()
                     }
@@ -984,13 +1011,16 @@ object AaUiHook: AaHook() {
                                 setStroke((1.5f * density).toInt(), 0x66FFFFFF)
                             }
                             setOnClickListener {
-                                try { show() } catch (t: Throwable) {}
+                                try { wakeBtn(); show() } catch (t: Throwable) {}
                             }
                         }
+                        btnView = btn
+                        btn.setOnTouchListener { _, _ -> try { wakeBtn() } catch (t: Throwable) {}; false }
                         val blp = android.widget.FrameLayout.LayoutParams(btnPx, btnPx)
                         blp.gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
                         root.addView(btn, blp)
                         log(tagName, "floatingBtn: added to facetbar root ($btnPx px)")
+                        scheduleBtnHide()   // ilk 3 sn sonra görünmez olur
                     } catch (t: Throwable) {
                         log(tagName, "floatingBtn: add error", t)
                     }

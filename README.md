@@ -140,6 +140,8 @@ su -c "logcat -d -v time | grep AAD_"
 
 ## Disclaimer
 
+-This project is purely for hobby purposes and should not be used while driving in traffic.Development will be stopped if a video showing its use or installation is released.To avoid risking the lives of your loved ones, yourself, and others, it must only be used while parked!
+
 - Using this module means you accept all consequences — including, but not limited to,
   **device damage or traffic accidents**. Do not operate the mirrored screen while driving.
 - The project is not liable for anything derived from it.
